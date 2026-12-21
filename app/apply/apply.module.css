@@ -1,0 +1,68 @@
+.input {
+  width: 100%;
+  border-radius: 0.5rem;
+  border: 1px solid rgb(4 18 8 / 0.15);
+  background: #fff;
+  padding: 0.65rem 0.875rem;
+  font-size: 0.9375rem;
+  color: #041208;
+  color-scheme: light;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.input::placeholder {
+  color: rgb(4 18 8 / 0.35);
+}
+
+.input:focus {
+  outline: none;
+  border-color: #146e18;
+  box-shadow: 0 0 0 3px rgb(20 110 24 / 0.15);
+}
+
+.invalid {
+  border-color: rgb(185 28 28 / 0.45);
+}
+
+.input:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.tableInput {
+  width: 100%;
+  min-width: 8rem;
+  border-radius: 0.4rem;
+  border: 1px solid rgb(4 18 8 / 0.15);
+  background: #fff;
+  padding: 0.5rem 0.65rem;
+  font-size: 0.875rem;
+  color: #041208;
+  color-scheme: light;
+}
+
+.tableInput:focus {
+  outline: none;
+  border-color: #146e18;
+  box-shadow: 0 0 0 3px rgb(20 110 24 / 0.15);
+}
+
+.tableInput.invalid {
+  border-color: rgb(185 28 28 / 0.45);
+}
+
+@media print {
+  :global(body *) {
+    visibility: hidden;
+  }
+
+  .printArea,
+  .printArea * {
+    visibility: visible;
+  }
+
+  .printArea {
+    position: fixed;
+    inset: 20% 10% auto;
+  }
+}

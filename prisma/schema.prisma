@@ -1,0 +1,322 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  REGISTRAR
+  REVIEWER
+  VIEWER
+}
+
+enum UserStatus {
+  ACTIVE
+  INVITED
+  DISABLED
+}
+
+enum VacancyCategory {
+  MANAGEMENT
+  ACADEMIC_STAFF
+  SENIOR_NON_TEACHING_STAFF
+  JUNIOR_STAFF
+}
+
+enum VacancyStatus {
+  DRAFT
+  OPEN
+  CLOSED
+}
+
+enum ApplicantStage {
+  SUBMITTED
+  SCREENING
+  SHORTLISTED
+  UNSUCCESSFUL
+}
+
+enum MaritalStatus {
+  SINGLE
+  MARRIED
+  DIVORCED
+  WIDOWED
+}
+
+enum ChildGender {
+  MALE
+  FEMALE
+}
+
+enum DocumentKind {
+  PUBLICATIONS
+  CERTIFICATE
+  VISION_STATEMENT
+  NYSC_CERTIFICATE
+}
+
+/// Staff accounts for the admin dashboard. Applicants do not have accounts.
+model User {
+  id           String     @id @default(cuid())
+  name         String
+  email        String     @unique
+  phone        String?
+  department   String?
+  role         UserRole
+  status       UserStatus @default(INVITED)
+  passwordHash String
+  lastSignInAt DateTime?
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@index([role])
+  @@index([status])
+}
+
+model Vacancy {
+  id             String          @id @default(cuid())
+  slug           String          @unique
+  title          String
+  reference      String          @unique
+  category       VacancyCategory
+  summary        String
+  salary         String?
+  tenure         String?
+  /// Free-text closing date shown to applicants, e.g. "Six weeks from publication".
+  closes         String
+  requirements   String[]
+  guidelinesHref String          @default("/guidelines")
+  guidelinesKey  String?
+  guidelinesName String?
+  applyHref      String          @default("/apply")
+  status         VacancyStatus   @default(DRAFT)
+  publishedAt    DateTime?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  applicants     Applicant[]
+
+  @@index([status])
+  @@index([category])
+}
+
+/// A submitted application. Applicants have no login; updates go to email.
+model Applicant {
+  id                  String         @id @default(cuid())
+  reference           String         @unique
+  vacancyId           String
+  vacancy             Vacancy        @relation(fields: [vacancyId], references: [id], onDelete: Restrict)
+  stage               ApplicantStage @default(SUBMITTED)
+  surname             String
+  firstName           String
+  otherNames          String?
+  /// Composed from surname, first name and other names for listing and search.
+  fullName            String
+  dateOfBirth         DateTime       @db.Date
+  placeOfBirth        String
+  maritalStatus       MaritalStatus
+  nationality         String
+  homeAddress         String
+  postalAddress       String
+  email               String
+  phone               String
+  childCount          Int            @default(0)
+  stateOfOrigin       String?
+  lga                 String?
+  nin                 String
+  altPhone            String?
+  fullQualifications  String
+  presentEmployer     String
+  presentPost         String
+  presentSalary       String
+  declaration         Boolean
+  submittedAt         DateTime       @default(now())
+  createdAt           DateTime       @default(now())
+  updatedAt           DateTime       @updatedAt
+
+  children           ApplicantChild[]
+  qualifications     ApplicantQualification[]
+  experiences        ApplicantExperience[]
+  institutions       ApplicantInstitution[]
+  achievements       ApplicantAchievement[]
+  communityServices  ApplicantCommunityService[]
+  honours            ApplicantHonour[]
+  employment         ApplicantEmployment[]
+  associations       ApplicantAssociation[]
+  extracurricular    ApplicantExtracurricular[]
+  referees           ApplicantReferee[]
+  documents          ApplicantDocument[]
+
+  @@unique([vacancyId, email])
+  @@unique([vacancyId, nin])
+  @@index([stage])
+  @@index([fullName])
+}
+
+model ApplicantChild {
+  id          String      @id @default(cuid())
+  applicantId String
+  applicant   Applicant   @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+  name        String
+  gender      ChildGender
+  age         Int
+  sortOrder   Int
+
+  @@unique([applicantId, sortOrder])
+}
+
+model ApplicantQualification {
+  id            String    @id @default(cuid())
+  applicantId   String
+  applicant     Applicant @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+  qualification String
+  grade         String
+  year          String
+  sortOrder     Int
+
+  @@index([applicantId])
+}
+
+model ApplicantExperience {
+  id           String    @id @default(cuid())
+  applicantId  String
+  applicant    Applicant @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+  role         String
+  organisation String
+  period       String
+  sortOrder    Int
+
+  @@index([applicantId])
+}
+
+model ApplicantInstitution {
+  id          String    @id @default(cuid())
+  applicantId String
+  applicant   Applicant @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+  institution String
+  programme   String
+  period      String
+  sortOrder   Int
+
+  @@index([applicantId])
+}
+
+model ApplicantAchievement {
+  id          String    @id @default(cuid())
+  applicantId String
+  applicant   Applicant @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+  achievement String
+  body        String
+  year        String
+  sortOrder   Int
+
+  @@index([applicantId])
+}
+
+model ApplicantCommunityService {
+  id           String    @id @default(cuid())
+  applicantId  String
+  applicant    Applicant @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+  service      String
+  organisation String
+  period       String
+  sortOrder    Int
+
+  @@index([applicantId])
+}
+
+model ApplicantHonour {
+  id          String    @id @default(cuid())
+  applicantId String
+  applicant   Applicant @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+  award       String
+  body        String
+  year        String
+  sortOrder   Int
+
+  @@index([applicantId])
+}
+
+model ApplicantEmployment {
+  id          String    @id @default(cuid())
+  applicantId String
+  applicant   Applicant @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+  employer    String
+  post        String
+  date        String
+  sortOrder   Int
+
+  @@index([applicantId])
+}
+
+model ApplicantAssociation {
+  id               String    @id @default(cuid())
+  applicantId      String
+  applicant        Applicant @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+  association      String
+  membershipNumber String
+  year             String
+  sortOrder        Int
+
+  @@index([applicantId])
+}
+
+model ApplicantExtracurricular {
+  id           String    @id @default(cuid())
+  applicantId  String
+  applicant    Applicant @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+  activity     String
+  organisation String
+  period       String
+  sortOrder    Int
+
+  @@index([applicantId])
+}
+
+model ApplicantReferee {
+  id          String    @id @default(cuid())
+  applicantId String
+  applicant   Applicant @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+  number      Int
+  name        String
+  address     String
+  email       String
+  phone       String
+
+  @@unique([applicantId, number])
+  @@unique([applicantId, email])
+}
+
+/// Email templates edited in admin settings. Sending still depends on the mail service.
+model NotificationTemplate {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  title     String
+  detail    String
+  subject   String
+  letter    String
+  sortOrder Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([sortOrder])
+}
+
+/// File metadata only. The document itself is stored in the private R2 bucket.
+model ApplicantDocument {
+  id              String       @id @default(cuid())
+  applicantId     String
+  applicant       Applicant    @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+  kind            DocumentKind
+  certificateName String?
+  originalName    String
+  contentType     String
+  sizeBytes       Int
+  storageKey      String       @unique
+  createdAt       DateTime     @default(now())
+
+  @@index([applicantId, kind])
+}
