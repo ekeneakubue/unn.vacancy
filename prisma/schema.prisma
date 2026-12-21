@@ -52,13 +52,6 @@ enum ChildGender {
   FEMALE
 }
 
-enum RefereeRecommendation {
-  STRONGLY_RECOMMEND
-  RECOMMEND
-  RESERVATIONS
-  DO_NOT_RECOMMEND
-}
-
 enum DocumentKind {
   PUBLICATIONS
   CERTIFICATE
@@ -300,20 +293,14 @@ model ApplicantReferee {
 
 /// Confidential assessment submitted by a named referee. Referees have no login.
 model RefereeReport {
-  id              String                 @id @default(cuid())
-  refereeId       String                 @unique
-  referee         ApplicantReferee       @relation(fields: [refereeId], references: [id], onDelete: Cascade)
-  position        String
-  institution     String
-  phone           String?
-  relationship    String
-  periodKnown     String
-  capacity        String
-  knowledge       String
-  suitability     String
-  recommendation  RefereeRecommendation
-  report          String
-  submittedAt     DateTime               @default(now())
+  id                       String           @id @default(cuid())
+  refereeId                String           @unique
+  referee                  ApplicantReferee @relation(fields: [refereeId], references: [id], onDelete: Cascade)
+  character                String
+  academicRecords          String
+  administrativeAbilities  String
+  generalComment           String
+  submittedAt              DateTime         @default(now())
 }
 
 /// In-progress application saved after email verification. Applicants have no login.

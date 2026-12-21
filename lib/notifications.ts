@@ -38,7 +38,11 @@ University of Nigeria, Nsukka`,
 
 {{applicant_name}} has applied for the post of {{position}} at the University of Nigeria, Nsukka, and has named you as a referee.
 
-Please submit your confidential assessment on the referee form of the UNN Recruitment Portal, using this email address and application reference {{reference}}. Your report will be treated in confidence and used only for this recruitment.
+Please click on the link below to complete your referee report on the applicant's character, academic records, administrative abilities and a general comment.
+
+{{referee_form_url}}
+
+The form loads the applicant's details from this invitation. Your report will be treated in confidence and used only for this recruitment.
 
 Office of the Registrar
 University of Nigeria, Nsukka`,

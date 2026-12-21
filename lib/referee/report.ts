@@ -1,16 +1,8 @@
 import "server-only";
 
 import { prisma } from "@/lib/prisma";
-import type { RefereeRecommendation } from "@/lib/generated/prisma/enums";
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-export const recommendationOptions = [
-  { value: "STRONGLY_RECOMMEND", label: "Strongly recommend" },
-  { value: "RECOMMEND", label: "Recommend" },
-  { value: "RESERVATIONS", label: "Recommend with reservations" },
-  { value: "DO_NOT_RECOMMEND", label: "Do not recommend" },
-] as const;
 
 export type RefereeLookup = {
   reference: string;
@@ -18,6 +10,9 @@ export type RefereeLookup = {
   applicantName: string;
   position: string;
   refereeName: string;
+  presentEmployer: string;
+  presentPost: string;
+  qualifications: string;
   submitted: boolean;
 };
 
@@ -39,7 +34,14 @@ export async function lookupRefereeInvitation(referenceInput: string, emailInput
     select: {
       fullName: true,
       reference: true,
+      presentEmployer: true,
+      presentPost: true,
+      fullQualifications: true,
       vacancy: { select: { title: true } },
+      qualifications: {
+        orderBy: { sortOrder: "asc" },
+        select: { qualification: true, grade: true, year: true },
+      },
       referees: {
         where: { email: { equals: email, mode: "insensitive" } },
         select: {
@@ -53,12 +55,19 @@ export async function lookupRefereeInvitation(referenceInput: string, emailInput
   const referee = applicant?.referees[0];
   if (!applicant || !referee) return null;
 
+  const qualificationLines = applicant.qualifications
+    .map((row) => [row.qualification, row.grade, row.year].map((part) => part.trim()).filter(Boolean).join(", "))
+    .filter(Boolean);
+
   return {
     reference: applicant.reference,
     email,
     applicantName: applicant.fullName,
     position: applicant.vacancy.title,
     refereeName: referee.name,
+    presentEmployer: applicant.presentEmployer,
+    presentPost: applicant.presentPost,
+    qualifications: qualificationLines.join("\n") || applicant.fullQualifications,
     submitted: Boolean(referee.report),
   };
 }
@@ -66,16 +75,10 @@ export async function lookupRefereeInvitation(referenceInput: string, emailInput
 export type RefereeReportInput = {
   reference: string;
   email: string;
-  position: string;
-  institution: string;
-  phone: string;
-  relationship: string;
-  periodKnown: string;
-  capacity: string;
-  knowledge: string;
-  suitability: string;
-  recommendation: string;
-  report: string;
+  character: string;
+  academicRecords: string;
+  administrativeAbilities: string;
+  generalComment: string;
   declaration: boolean;
 };
 
@@ -97,9 +100,6 @@ export async function saveRefereeReport(input: RefereeReportInput) {
     throw new Error("Confirm that this report is true and may be used for this recruitment.");
   }
 
-  const recommendation = recommendationOptions.find((option) => option.value === input.recommendation)?.value;
-  if (!recommendation) throw new Error("Select a recommendation.");
-
   const applicant = await prisma.applicant.findUnique({
     where: { reference: invitation.reference },
     select: {
@@ -118,16 +118,10 @@ export async function saveRefereeReport(input: RefereeReportInput) {
     await prisma.refereeReport.create({
       data: {
         refereeId,
-        position: required(input.position, "Your official position"),
-        institution: required(input.institution, "Institution or organisation"),
-        phone: input.phone.trim() || null,
-        relationship: required(input.relationship, "Relationship to the applicant"),
-        periodKnown: required(input.periodKnown, "Period you have known the applicant"),
-        capacity: required(input.capacity, "Capacity in which you know the applicant"),
-        knowledge: required(input.knowledge, "Your knowledge of the applicant's work"),
-        suitability: required(input.suitability, "Suitability for the post"),
-        recommendation: recommendation as RefereeRecommendation,
-        report: required(input.report, "Confidential report"),
+        character: required(input.character, "Applicant's character"),
+        academicRecords: required(input.academicRecords, "Applicant's academic records"),
+        administrativeAbilities: required(input.administrativeAbilities, "Applicant's administrative abilities"),
+        generalComment: required(input.generalComment, "General comment about the applicant"),
       },
     });
   } catch (error) {

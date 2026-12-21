@@ -11,16 +11,10 @@ export async function POST(request: Request) {
     const saved = await saveRefereeReport({
       reference: String(body?.reference ?? ""),
       email: String(body?.email ?? ""),
-      position: String(body?.position ?? ""),
-      institution: String(body?.institution ?? ""),
-      phone: String(body?.phone ?? ""),
-      relationship: String(body?.relationship ?? ""),
-      periodKnown: String(body?.periodKnown ?? ""),
-      capacity: String(body?.capacity ?? ""),
-      knowledge: String(body?.knowledge ?? ""),
-      suitability: String(body?.suitability ?? ""),
-      recommendation: String(body?.recommendation ?? ""),
-      report: String(body?.report ?? ""),
+      character: String(body?.character ?? ""),
+      academicRecords: String(body?.academicRecords ?? ""),
+      administrativeAbilities: String(body?.administrativeAbilities ?? ""),
+      generalComment: String(body?.generalComment ?? ""),
       declaration: Boolean(body?.declaration),
     });
 
@@ -46,8 +40,7 @@ export async function POST(request: Request) {
     const known =
       message.endsWith("is required.") ||
       message.startsWith("No referee invitation") ||
-      message.startsWith("Confirm that") ||
-      message.startsWith("Select a recommendation");
+      message.startsWith("Confirm that");
     return Response.json(
       { error: known ? message : "The referee report could not be submitted." },
       { status: known ? 400 : 500 },

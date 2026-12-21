@@ -102,10 +102,12 @@ export async function POST(request: Request) {
   }
 
   let refereeEmailsSent = 0;
+  const origin = new URL(request.url).origin;
   for (const number of [1, 2, 3]) {
     const refereeName = String(values[`referee${number}Name`] ?? "").trim();
     const refereeEmail = String(values[`referee${number}Email`] ?? "").trim().toLowerCase();
     if (!refereeName || !emailPattern.test(refereeEmail) || refereeEmail === email) continue;
+    const refereeFormUrl = `${origin}/referee-form?reference=${encodeURIComponent(reference)}&email=${encodeURIComponent(refereeEmail)}`;
     try {
       await sendNotificationTemplate(
         "referee-request",
@@ -115,6 +117,7 @@ export async function POST(request: Request) {
           position,
           referee_name: refereeName,
           reference,
+          referee_form_url: refereeFormUrl,
         },
         `referee-request/${reference}/${number}`,
       );

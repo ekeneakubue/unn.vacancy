@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { Backdrop } from "../_components/backdrop";
 import { SiteFooter } from "../_components/site-footer";
 import { SiteHeader } from "../_components/site-header";
@@ -11,7 +12,24 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default function RefereeFormPage() {
+function firstParam(value: string | string[] | undefined) {
+  return typeof value === "string" ? value : "";
+}
+
+async function RefereeFormFromInvitation({
+  searchParams,
+}: {
+  searchParams: Promise<{ reference?: string | string[]; email?: string | string[] }>;
+}) {
+  const params = await searchParams;
+  return <RefereeReportForm reference={firstParam(params.reference)} email={firstParam(params.email)} />;
+}
+
+export default function RefereeFormPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ reference?: string | string[]; email?: string | string[] }>;
+}) {
   return (
     <div className="relative isolate flex min-h-dvh flex-col bg-unn-950 text-white">
       <Backdrop />
@@ -31,7 +49,15 @@ export default function RefereeFormPage() {
           </p>
 
           <div className="mt-10">
-            <RefereeReportForm />
+            <Suspense
+              fallback={
+                <p className="rounded-2xl border border-white/10 bg-white/5 p-6 text-sm text-white/65">
+                  Loading the referee form…
+                </p>
+              }
+            >
+              <RefereeFormFromInvitation searchParams={searchParams} />
+            </Suspense>
           </div>
         </div>
       </main>

@@ -1,15 +1,8 @@
 "use client";
 
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Icon } from "../_components/icons";
 import styles from "./referee-form.module.css";
-
-const recommendations = [
-  { value: "STRONGLY_RECOMMEND", label: "Strongly recommend" },
-  { value: "RECOMMEND", label: "Recommend" },
-  { value: "RESERVATIONS", label: "Recommend with reservations" },
-  { value: "DO_NOT_RECOMMEND", label: "Do not recommend" },
-] as const;
 
 type Invitation = {
   reference: string;
@@ -17,57 +10,79 @@ type Invitation = {
   applicantName: string;
   position: string;
   refereeName: string;
+  presentEmployer: string;
+  presentPost: string;
+  qualifications: string;
   submitted: boolean;
 };
 
 type ReportValues = {
-  position: string;
-  institution: string;
-  phone: string;
-  relationship: string;
-  periodKnown: string;
-  capacity: string;
-  knowledge: string;
-  suitability: string;
-  recommendation: string;
-  report: string;
+  character: string;
+  academicRecords: string;
+  administrativeAbilities: string;
+  generalComment: string;
   declaration: boolean;
 };
 
 const emptyReport: ReportValues = {
-  position: "",
-  institution: "",
-  phone: "",
-  relationship: "",
-  periodKnown: "",
-  capacity: "",
-  knowledge: "",
-  suitability: "",
-  recommendation: "",
-  report: "",
+  character: "",
+  academicRecords: "",
+  administrativeAbilities: "",
+  generalComment: "",
   declaration: false,
 };
 
-const capacities = [
-  "Academic supervisor",
-  "Head of department or unit",
-  "Professional colleague",
-  "Former employer",
-  "Other",
-];
-
-export function RefereeReportForm() {
-  const [reference, setReference] = useState("");
-  const [email, setEmail] = useState("");
+export function RefereeReportForm({ reference, email }: { reference: string; email: string }) {
+  const missingInvitation = !reference.trim() || !email.trim();
   const [invitation, setInvitation] = useState<Invitation | null>(null);
   const [values, setValues] = useState<ReportValues>(emptyReport);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [formError, setFormError] = useState<string | null>(null);
-  const [lookingUp, setLookingUp] = useState(false);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(!missingInvitation);
   const [submitting, setSubmitting] = useState(false);
   const [done, setDone] = useState<{ applicantName: string; position: string; reference: string } | null>(null);
 
-  const alreadySubmitted = Boolean(invitation?.submitted);
+  useEffect(() => {
+    if (missingInvitation) return;
+
+    let cancelled = false;
+
+    fetch("/api/referee/lookup", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reference, email }),
+    })
+      .then(async (response) => {
+        const body = (await response.json().catch(() => null)) as (Invitation & { error?: string }) | null;
+        if (cancelled) return;
+        if (!response.ok || !body?.reference) {
+          setInvitation(null);
+          setLookupError(body?.error ?? "The applicant's details could not be loaded.");
+          return;
+        }
+        setLookupError(null);
+        setInvitation(body);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setInvitation(null);
+          setLookupError("The applicant's details could not be loaded.");
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [reference, email, missingInvitation]);
+
+  const formError =
+    submitError ??
+    lookupError ??
+    (missingInvitation ? "Open the referee form from the invitation email to load the applicant's details." : null);
 
   function update<K extends keyof ReportValues>(name: K, value: ReportValues[K]) {
     setValues((previous) => ({ ...previous, [name]: value }));
@@ -79,49 +94,14 @@ export function RefereeReportForm() {
     });
   }
 
-  async function findInvitation(event: FormEvent) {
-    event.preventDefault();
-    const nextErrors: Record<string, string> = {};
-    if (!reference.trim()) nextErrors.reference = "Enter the application reference.";
-    if (!email.trim()) nextErrors.email = "Enter the email address named on the application.";
-    else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) nextErrors.email = "Enter a valid email address.";
-    setErrors(nextErrors);
-    setFormError(null);
-    if (Object.keys(nextErrors).length > 0) return;
-
-    setLookingUp(true);
-    try {
-      const response = await fetch("/api/referee/lookup", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ reference, email }),
-      });
-      const body = (await response.json().catch(() => null)) as (Invitation & { error?: string }) | null;
-      if (!response.ok || !body?.reference) {
-        setInvitation(null);
-        setFormError(body?.error ?? "The referee invitation could not be checked.");
-        return;
-      }
-      setInvitation(body);
-      setValues(emptyReport);
-    } catch {
-      setFormError("The referee invitation could not be checked.");
-    } finally {
-      setLookingUp(false);
-    }
-  }
-
   function validateReport() {
     const nextErrors: Record<string, string> = {};
-    if (!values.position.trim()) nextErrors.position = "Enter your official position.";
-    if (!values.institution.trim()) nextErrors.institution = "Enter your institution or organisation.";
-    if (!values.relationship.trim()) nextErrors.relationship = "Describe your relationship to the applicant.";
-    if (!values.periodKnown.trim()) nextErrors.periodKnown = "Enter how long you have known the applicant.";
-    if (!values.capacity.trim()) nextErrors.capacity = "Select the capacity in which you know the applicant.";
-    if (!values.knowledge.trim()) nextErrors.knowledge = "Describe your knowledge of the applicant's work.";
-    if (!values.suitability.trim()) nextErrors.suitability = "Assess the applicant's suitability for the post.";
-    if (!values.recommendation) nextErrors.recommendation = "Select a recommendation.";
-    if (!values.report.trim()) nextErrors.report = "Enter your confidential report.";
+    if (!values.character.trim()) nextErrors.character = "Comment on the applicant's character.";
+    if (!values.academicRecords.trim()) nextErrors.academicRecords = "Comment on the applicant's academic records.";
+    if (!values.administrativeAbilities.trim()) {
+      nextErrors.administrativeAbilities = "Comment on the applicant's administrative abilities.";
+    }
+    if (!values.generalComment.trim()) nextErrors.generalComment = "Enter a general comment about the applicant.";
     if (!values.declaration) nextErrors.declaration = "Confirm that this report is true and may be used for this recruitment.";
     setErrors(nextErrors);
     return Object.keys(nextErrors).length === 0;
@@ -129,8 +109,8 @@ export function RefereeReportForm() {
 
   async function submitReport(event: FormEvent) {
     event.preventDefault();
-    if (!invitation || submitting) return;
-    setFormError(null);
+    if (!invitation || invitation.submitted || submitting) return;
+    setSubmitError(null);
     if (!validateReport()) return;
 
     setSubmitting(true);
@@ -149,11 +129,11 @@ export function RefereeReportForm() {
         | null;
       if (response.status === 409 && body?.submitted) {
         setInvitation({ ...invitation, submitted: true });
-        setFormError(body.error ?? "A referee report for this invitation has already been submitted.");
+        setSubmitError(body.error ?? "A referee report for this invitation has already been submitted.");
         return;
       }
       if (!response.ok || !body?.submitted) {
-        setFormError(body?.error ?? "The referee report could not be submitted.");
+        setSubmitError(body?.error ?? "The referee report could not be submitted.");
         return;
       }
       setDone({
@@ -162,19 +142,24 @@ export function RefereeReportForm() {
         reference: body.reference ?? invitation.reference,
       });
     } catch {
-      setFormError("The referee report could not be submitted.");
+      setSubmitError("The referee report could not be submitted.");
     } finally {
       setSubmitting(false);
     }
   }
 
-  const summary = useMemo(() => {
-    if (!invitation) return null;
+  const details = useMemo(() => {
+    if (!invitation) return [];
     return [
       { label: "Applicant", value: invitation.applicantName },
       { label: "Position", value: invitation.position },
       { label: "Reference", value: invitation.reference },
       { label: "Referee", value: invitation.refereeName },
+      {
+        label: "Present employment",
+        value: [invitation.presentPost, invitation.presentEmployer].filter(Boolean).join(", ") || "—",
+      },
+      { label: "Qualifications", value: invitation.qualifications || "—" },
     ];
   }, [invitation]);
 
@@ -193,6 +178,8 @@ export function RefereeReportForm() {
     );
   }
 
+  const canSubmit = Boolean(invitation && !invitation.submitted);
+
   return (
     <div className="grid gap-8 lg:grid-cols-[18rem_1fr] xl:gap-12">
       <aside className="space-y-4 lg:sticky lg:top-8 lg:self-start">
@@ -200,8 +187,7 @@ export function RefereeReportForm() {
           <p className="text-xs font-semibold uppercase tracking-[0.16em] text-unn-300">For referees</p>
           <h2 className="mt-2 font-display text-2xl font-semibold">Confidential report</h2>
           <p className="mt-3 text-sm leading-relaxed text-white/65">
-            Use the application reference and the email address named by the applicant. The report is used only for this
-            recruitment.
+            The applicant&apos;s details are loaded from your invitation. The report is used only for this recruitment.
           </p>
         </div>
         <ul className="space-y-3 text-sm text-white/65">
@@ -220,208 +206,81 @@ export function RefereeReportForm() {
         </ul>
       </aside>
 
-      <div className="space-y-6">
-        <form
-          noValidate
-          onSubmit={findInvitation}
-          className="rounded-2xl border border-unn-900/10 bg-white p-6 text-unn-950 shadow-2xl shadow-black/20 sm:p-8"
-        >
-          <p className="text-xs font-semibold uppercase tracking-[0.16em] text-unn-600">Step 1 of 2</p>
-          <h2 className="mt-1 font-display text-2xl font-semibold">Confirm the invitation</h2>
+      <form
+        noValidate
+        onSubmit={submitReport}
+        className="rounded-2xl border border-unn-900/10 bg-white text-unn-950 shadow-2xl shadow-black/20"
+      >
+        <div className="border-b border-unn-950/10 px-6 py-5 sm:px-8">
+          <h2 className="font-display text-2xl font-semibold">Referee report</h2>
           <p className="mt-1 text-sm text-unn-950/60">
-            Enter the application reference and the email address to which the referee request was sent.
+            Assess the applicant under each heading. Your comments will be treated in confidence.
           </p>
+        </div>
 
-          <div className="mt-6 grid gap-4 sm:grid-cols-2">
-            <Field
-              id="reference"
-              label="Application reference"
-              value={reference}
-              error={errors.reference}
-              placeholder="UNN/LIB/26/00000"
-              onChange={setReference}
-            />
-            <Field
-              id="email"
-              label="Referee email"
-              type="email"
-              value={email}
-              error={errors.email}
-              placeholder="name@example.com"
-              onChange={setEmail}
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={lookingUp}
-            className="mt-6 inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-unn-600 px-5 text-sm font-semibold text-white transition-colors hover:bg-unn-700 disabled:cursor-wait disabled:opacity-70"
-          >
-            {lookingUp ? "Checking invitation…" : "Continue"}
-            {!lookingUp && <Icon name="arrowRight" className="size-4" />}
-          </button>
-        </form>
-
-        {formError && (
-          <p role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
-            <Icon name="alert" className="mt-0.5 size-4 shrink-0" />
-            {formError}
-          </p>
-        )}
-
-        {invitation && alreadySubmitted && (
-          <section className="rounded-2xl border border-unn-900/10 bg-white p-6 text-unn-950 shadow-2xl shadow-black/20 sm:p-8">
-            <h2 className="font-display text-2xl font-semibold">Report already submitted</h2>
-            <p className="mt-2 text-sm leading-relaxed text-unn-950/65">
-              A referee report for {invitation.applicantName} has already been received from this email address.
+        <div className="space-y-8 px-6 py-6 sm:px-8">
+          {formError && (
+            <p role="alert" className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+              <Icon name="alert" className="mt-0.5 size-4 shrink-0" />
+              {formError}
             </p>
-          </section>
-        )}
+          )}
 
-        {invitation && !alreadySubmitted && summary && (
-          <form
-            noValidate
-            onSubmit={submitReport}
-            className="rounded-2xl border border-unn-900/10 bg-white text-unn-950 shadow-2xl shadow-black/20"
-          >
-            <div className="border-b border-unn-950/10 px-6 py-5 sm:px-8">
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-unn-600">Step 2 of 2</p>
-              <h2 className="mt-1 font-display text-2xl font-semibold">Referee report</h2>
-              <p className="mt-1 text-sm text-unn-950/60">
-                Assess the applicant for this post. Your comments will be treated in confidence.
-              </p>
-            </div>
-
-            <div className="space-y-8 px-6 py-6 sm:px-8">
-              <dl className="grid gap-3 rounded-xl border border-unn-950/10 bg-unn-950/[0.03] p-5 sm:grid-cols-2">
-                {summary.map((item) => (
-                  <div key={item.label}>
+          <section className="rounded-xl border border-unn-950/10 bg-unn-950/[0.03] p-5">
+            <h3 className="text-sm font-semibold text-unn-700">Applicant&apos;s details</h3>
+            {loading ? (
+              <p className="mt-3 text-sm text-unn-950/60">Loading applicant details…</p>
+            ) : details.length > 0 ? (
+              <dl className="mt-4 grid gap-3 sm:grid-cols-2">
+                {details.map((item) => (
+                  <div key={item.label} className={item.label === "Qualifications" ? "sm:col-span-2" : undefined}>
                     <dt className="text-xs font-medium uppercase tracking-[0.12em] text-unn-950/45">{item.label}</dt>
-                    <dd className="mt-1 text-sm font-medium">{item.value}</dd>
+                    <dd className="mt-1 whitespace-pre-line text-sm font-medium">{item.value}</dd>
                   </div>
                 ))}
               </dl>
+            ) : (
+              <p className="mt-3 text-sm text-unn-950/60">Applicant details will appear here when the invitation is recognised.</p>
+            )}
+          </section>
 
-              <section className="grid gap-4 sm:grid-cols-2">
-                <Field
-                  id="position"
-                  label="Official position"
-                  required
-                  value={values.position}
-                  error={errors.position}
-                  onChange={(value) => update("position", value)}
-                />
-                <Field
-                  id="institution"
-                  label="Institution or organisation"
-                  required
-                  value={values.institution}
-                  error={errors.institution}
-                  onChange={(value) => update("institution", value)}
-                />
-                <Field
-                  id="phone"
-                  label="Telephone"
-                  type="tel"
-                  optional
-                  value={values.phone}
-                  error={errors.phone}
-                  onChange={(value) => update("phone", value)}
-                />
-                <Field
-                  id="relationship"
-                  label="Relationship to the applicant"
-                  required
-                  value={values.relationship}
-                  error={errors.relationship}
-                  placeholder="e.g. Doctoral supervisor"
-                  onChange={(value) => update("relationship", value)}
-                />
-                <Field
-                  id="periodKnown"
-                  label="Period known"
-                  required
-                  value={values.periodKnown}
-                  error={errors.periodKnown}
-                  placeholder="e.g. 2016 – present"
-                  onChange={(value) => update("periodKnown", value)}
-                />
-                <label className="block text-sm font-medium text-unn-950/85">
-                  Capacity in which you know the applicant
-                  <span className="text-unn-600"> *</span>
-                  <select
-                    id="capacity"
-                    value={values.capacity}
-                    aria-invalid={Boolean(errors.capacity)}
-                    onChange={(event) => update("capacity", event.target.value)}
-                    className={`${styles.input} mt-2 ${errors.capacity ? styles.invalid : ""}`}
-                  >
-                    <option value="">Select capacity</option>
-                    {capacities.map((capacity) => (
-                      <option key={capacity} value={capacity}>
-                        {capacity}
-                      </option>
-                    ))}
-                  </select>
-                  {errors.capacity && <span className="mt-1 block text-sm text-red-700">{errors.capacity}</span>}
-                </label>
-              </section>
-
+          {invitation?.submitted ? (
+            <p className="text-sm leading-relaxed text-unn-950/65">
+              A referee report for {invitation.applicantName} has already been received from this email address.
+            </p>
+          ) : (
+            <>
               <Area
-                id="knowledge"
-                label="Knowledge of the applicant's work"
+                id="character"
+                label="Applicant's character"
                 required
-                value={values.knowledge}
-                error={errors.knowledge}
-                onChange={(value) => update("knowledge", value)}
+                value={values.character}
+                error={errors.character}
+                onChange={(value) => update("character", value)}
               />
               <Area
-                id="suitability"
-                label="Suitability for the post"
+                id="academicRecords"
+                label="Applicant's academic records"
                 required
-                value={values.suitability}
-                error={errors.suitability}
-                onChange={(value) => update("suitability", value)}
+                value={values.academicRecords}
+                error={errors.academicRecords}
+                onChange={(value) => update("academicRecords", value)}
               />
-
-              <fieldset>
-                <legend className="text-sm font-medium text-unn-950/85">
-                  Recommendation
-                  <span className="text-unn-600"> *</span>
-                </legend>
-                <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                  {recommendations.map((option) => (
-                    <label
-                      key={option.value}
-                      className={`flex cursor-pointer items-center gap-3 rounded-lg border px-4 py-3 text-sm ${
-                        values.recommendation === option.value
-                          ? "border-unn-600 bg-unn-600/[0.06]"
-                          : "border-unn-950/10"
-                      }`}
-                    >
-                      <input
-                        type="radio"
-                        name="recommendation"
-                        value={option.value}
-                        checked={values.recommendation === option.value}
-                        onChange={() => update("recommendation", option.value)}
-                        className="accent-unn-600"
-                      />
-                      {option.label}
-                    </label>
-                  ))}
-                </div>
-                {errors.recommendation && <p className="mt-2 text-sm text-red-700">{errors.recommendation}</p>}
-              </fieldset>
-
               <Area
-                id="report"
-                label="Confidential report"
+                id="administrativeAbilities"
+                label="Applicant's administrative abilities"
                 required
-                value={values.report}
-                error={errors.report}
-                hint="Comment on professional competence, integrity and fitness for the duties of the post."
-                onChange={(value) => update("report", value)}
+                value={values.administrativeAbilities}
+                error={errors.administrativeAbilities}
+                onChange={(value) => update("administrativeAbilities", value)}
+              />
+              <Area
+                id="generalComment"
+                label="General comment about the applicant"
+                required
+                value={values.generalComment}
+                error={errors.generalComment}
+                onChange={(value) => update("generalComment", value)}
               />
 
               <label className="flex items-start gap-3 text-sm text-unn-950/75">
@@ -437,61 +296,23 @@ export function RefereeReportForm() {
                 </span>
               </label>
               {errors.declaration && <p className="text-sm text-red-700">{errors.declaration}</p>}
-            </div>
+            </>
+          )}
+        </div>
 
-            <div className="border-t border-unn-950/10 px-6 py-5 sm:px-8">
-              <button
-                type="submit"
-                disabled={submitting}
-                className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-unn-600 px-5 text-sm font-semibold text-white transition-colors hover:bg-unn-700 disabled:cursor-wait disabled:opacity-70"
-              >
-                {submitting ? "Submitting report…" : "Submit referee report"}
-              </button>
-            </div>
-          </form>
+        {!invitation?.submitted && (
+          <div className="border-t border-unn-950/10 px-6 py-5 sm:px-8">
+            <button
+              type="submit"
+              disabled={!canSubmit || submitting || loading}
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-unn-600 px-5 text-sm font-semibold text-white transition-colors hover:bg-unn-700 disabled:cursor-not-allowed disabled:opacity-70"
+            >
+              {submitting ? "Submitting report…" : "Submit referee report"}
+            </button>
+          </div>
         )}
-      </div>
+      </form>
     </div>
-  );
-}
-
-function Field({
-  id,
-  label,
-  value,
-  onChange,
-  error,
-  type = "text",
-  placeholder,
-  required,
-  optional,
-}: {
-  id: string;
-  label: string;
-  value: string;
-  onChange: (value: string) => void;
-  error?: string;
-  type?: string;
-  placeholder?: string;
-  required?: boolean;
-  optional?: boolean;
-}) {
-  return (
-    <label className="block text-sm font-medium text-unn-950/85">
-      {label}
-      {required && <span className="text-unn-600"> *</span>}
-      {optional && <span className="ml-1.5 text-xs font-normal text-unn-950/40">Optional</span>}
-      <input
-        id={id}
-        type={type}
-        value={value}
-        placeholder={placeholder}
-        aria-invalid={Boolean(error)}
-        onChange={(event) => onChange(event.target.value)}
-        className={`${styles.input} mt-2 ${error ? styles.invalid : ""}`}
-      />
-      {error && <span className="mt-1 block text-sm text-red-700">{error}</span>}
-    </label>
   );
 }
 
@@ -501,7 +322,6 @@ function Area({
   value,
   onChange,
   error,
-  hint,
   required,
 }: {
   id: string;
@@ -509,14 +329,12 @@ function Area({
   value: string;
   onChange: (value: string) => void;
   error?: string;
-  hint?: string;
   required?: boolean;
 }) {
   return (
     <label className="block text-sm font-medium text-unn-950/85">
       {label}
       {required && <span className="text-unn-600"> *</span>}
-      {hint && <span className="mt-1 block text-xs font-normal text-unn-950/50">{hint}</span>}
       <textarea
         id={id}
         rows={5}
