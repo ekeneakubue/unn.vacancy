@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { getCurrentStaff } from "@/lib/auth/staff";
 import { Prisma } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { deleteObject, inspectObject } from "@/lib/storage/r2";
@@ -32,6 +33,10 @@ export type VacancySaveInput = {
 };
 
 export async function saveVacancyChanges(input: VacancySaveInput) {
+  if (!(await getCurrentStaff())) {
+    return { error: "Sign in to continue." };
+  }
+
   const slug = input.slug.trim();
   const title = input.title.trim();
   const reference = input.reference.trim();
@@ -164,6 +169,10 @@ async function nextVacancySlug(title: string) {
 }
 
 export async function publishVacancy(input: VacancyPublishInput) {
+  if (!(await getCurrentStaff())) {
+    return { error: "Sign in to continue." };
+  }
+
   const title = input.title.trim();
   const reference = input.reference.trim();
   const category = categoryEnum(input.category.trim());

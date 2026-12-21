@@ -18,6 +18,7 @@ import {
 } from "./form-config";
 import { lgasForState } from "./nigerian-lgas";
 import { storeApplicationDocuments } from "@/lib/storage/upload-client";
+import { restoreDraftValues, serialiseDraftValues, storedFilesFor, type StoredDraftFile } from "./draft-values";
 import styles from "./apply.module.css";
 
 const emptyValues: FormValues = {
@@ -36,6 +37,7 @@ const emptyValues: FormValues = {
   associations: [{ association: "", membershipNumber: "", year: "" }],
   extracurricular: [{ activity: "", organisation: "", period: "" }],
   certificates: [{ name: "", file: null }],
+  storedDocuments: {},
 };
 
 export function ApplicationForm() {
@@ -47,6 +49,8 @@ export function ApplicationForm() {
   const [values, setValues] = useState<FormValues>(emptyValues);
   const [errors, setErrors] = useState<Errors>({});
   const [reference, setReference] = useState<string | null>(null);
+  const [submittedNotice, setSubmittedNotice] = useState<string | null>(null);
+  const [mailNotice, setMailNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const current = steps[step];
@@ -64,15 +68,107 @@ export function ApplicationForm() {
     setValues((previous) => {
       const next = { ...previous, [name]: value };
       if (name === "stateOfOrigin") next.lga = "";
+      if (name === "email") {
+        const nextEmail = String(value ?? "").trim().toLowerCase();
+        const verifiedEmail = String(previous.verifiedEmail ?? "").trim().toLowerCase();
+        if (!previous.emailVerified || nextEmail !== verifiedEmail) {
+          next.emailVerified = false;
+          next.verifiedEmail = "";
+          next.verificationToken = "";
+          next.challengeToken = "";
+        }
+      }
       return next;
     });
     setErrors((previous) => {
-      if (!previous[name] && !(name === "stateOfOrigin" && previous.lga)) return previous;
+      if (!previous[name] && !(name === "stateOfOrigin" && previous.lga) && name !== "email") return previous;
       const next = { ...previous };
       delete next[name];
       if (name === "stateOfOrigin") delete next.lga;
+      if (name === "email") delete next.verificationCode;
       return next;
     });
+  }
+
+  function applyExistingApplication(result: {
+    submitted?: boolean;
+    reference?: string;
+    email?: string;
+    verificationToken?: string;
+    step?: number;
+    reached?: number;
+    values?: Record<string, unknown>;
+  }) {
+    const email = String(result.email ?? values.email ?? "").trim().toLowerCase();
+    if (result.submitted) {
+      setSubmittedNotice(
+        result.reference
+          ? `An application with this email has been submitted. Reference: ${result.reference}.`
+          : "An application with this email has been submitted.",
+      );
+      return;
+    }
+
+    const restored = restoreDraftValues({ ...(result.values ?? {}), email }, emptyValues);
+    setValues({
+      ...restored,
+      email,
+      emailVerified: true,
+      verifiedEmail: email,
+      verificationToken: result.verificationToken ?? "",
+    });
+    const nextStep = Math.min(Math.max(result.step ?? 1, 1), steps.length - 1);
+    setReached(Math.max(result.reached ?? nextStep, nextStep));
+    setErrors({});
+    setStep(nextStep);
+  }
+
+  async function persistDraft(nextStep: number, nextReached: number, currentValues: FormValues) {
+    const email = String(currentValues.email ?? "").trim().toLowerCase();
+    const verificationToken = String(currentValues.verificationToken ?? "");
+    if (!email || !verificationToken) return currentValues;
+
+    let nextValues = currentValues;
+    const uploaded = await storeApplicationDocuments(currentValues);
+    if (uploaded.files.length > 0) {
+      nextValues = mergeUploadedFiles(currentValues, uploaded.files);
+      setValues(nextValues);
+    }
+
+    const response = await fetch("/api/apply/draft", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email,
+        verificationToken,
+        step: nextStep,
+        reached: nextReached,
+        values: serialiseDraftValues(nextValues),
+      }),
+    });
+    const body = (await response.json().catch(() => null)) as
+      | { error?: string; submitted?: boolean; reference?: string }
+      | null;
+    if (response.status === 409 && body?.submitted) {
+      applyExistingApplication({ submitted: true, reference: body.reference, email });
+      throw new Error(body.error ?? "An application with this email has been submitted.");
+    }
+    if (!response.ok) {
+      throw new Error(body?.error ?? "The application could not be saved.");
+    }
+    return nextValues;
+  }
+
+  async function emailIsVerified(currentValues: FormValues) {
+    const email = String(currentValues.email ?? "").trim().toLowerCase();
+    const verificationToken = String(currentValues.verificationToken ?? "");
+    if (!email || !verificationToken) return false;
+    const response = await fetch("/api/apply/verify/status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, verificationToken }),
+    });
+    return response.ok;
   }
 
   function goTo(target: number) {
@@ -94,10 +190,20 @@ export function ApplicationForm() {
     event.preventDefault();
     if (submitting) return;
     if (step < steps.length - 1) {
-      if (validate(step)) {
-        setReached((previous) => Math.max(previous, step + 1));
-        goTo(step + 1);
+      if (!validate(step)) return;
+      if (current.kind === "verify" && !(await emailIsVerified(values))) {
+        setErrors({ verificationCode: "Verify your email address before continuing." });
+        return;
       }
+      const nextReached = Math.max(reached, step + 1);
+      try {
+        await persistDraft(step + 1, nextReached, values);
+      } catch (error) {
+        setSubmitError(error instanceof Error ? error.message : "The application could not be saved.");
+        return;
+      }
+      setReached(nextReached);
+      goTo(step + 1);
       return;
     }
     for (let index = 0; index < steps.length; index++) {
@@ -108,11 +214,55 @@ export function ApplicationForm() {
         return;
       }
     }
+    if (!(await emailIsVerified(values))) {
+      goTo(0);
+      setErrors({ verificationCode: "Verify your email address before continuing." });
+      return;
+    }
     setSubmitError(null);
     setSubmitting(true);
     try {
-      await storeApplicationDocuments(values);
-      setReference(generateReference());
+      const savedValues = await persistDraft(steps.length - 1, steps.length - 1, values);
+      const uploaded = await storeApplicationDocuments(savedValues);
+      const merged = uploaded.files.length > 0 ? mergeUploadedFiles(savedValues, uploaded.files) : savedValues;
+      const response = await fetch("/api/apply/complete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: String(merged.email ?? "").trim().toLowerCase(),
+          verificationToken: String(merged.verificationToken ?? ""),
+          values: serialiseDraftValues(merged),
+          files: collectApplicationFiles(merged),
+        }),
+      });
+      const body = (await response.json().catch(() => null)) as
+        | {
+            reference?: string;
+            mailConfigured?: boolean;
+            acknowledgementSent?: boolean;
+            submitted?: boolean;
+            error?: string;
+          }
+        | null;
+      if (response.status === 409 && body?.submitted) {
+        applyExistingApplication({
+          submitted: true,
+          reference: body.reference,
+          email: String(merged.email ?? ""),
+        });
+        return;
+      }
+      if (!response.ok || !body?.reference) {
+        throw new Error(body?.error ?? "The application could not be submitted.");
+      }
+      setMailNotice(
+        body.acknowledgementSent
+          ? `A confirmation has been sent to ${String(values.email ?? "").trim()}.`
+          : body.mailConfigured
+            ? "The application was submitted, but the confirmation email could not be sent."
+            : "A confirmation email cannot be sent yet. The mail service is not connected.",
+      );
+      setReference(body.reference);
     } catch (error) {
       setSubmitError(error instanceof Error ? error.message : "The documents could not be stored.");
     } finally {
@@ -120,8 +270,12 @@ export function ApplicationForm() {
     }
   }
 
+  if (submittedNotice) {
+    return <SubmittedNotice message={submittedNotice} />;
+  }
+
   if (reference) {
-    return <Acknowledgement reference={reference} values={values} />;
+    return <Acknowledgement reference={reference} values={values} mailNotice={mailNotice} />;
   }
 
   return (
@@ -164,6 +318,15 @@ export function ApplicationForm() {
         )}
 
         <div className="space-y-6 px-6 py-6 sm:px-8">
+          {current.kind === "verify" && (
+            <VerificationStage
+              values={values}
+              errors={errors}
+              onChange={update}
+              onExistingApplication={applyExistingApplication}
+            />
+          )}
+
           {current.kind === "details" ? (
             <DetailsFields values={values} errors={errors} onChange={update} />
           ) : (
@@ -368,6 +531,212 @@ function Stepper({
   );
 }
 
+const applicationInstructions = [
+  "Read the Application Guidelines for University Librarian before you begin.",
+  "There is no applicant account, password or dashboard. Every update is sent to the email address you verify.",
+  "Applying is free. The University will never ask you to pay for forms, shortlisting, interviews or appointment letters.",
+  "Use an email address you check every day and can access for several months.",
+  "Have every required document scanned and ready. After you verify your email, you can return with the same address and continue from where you stopped.",
+  "Candidates must not be more than 65 years old on 5 April 2027.",
+];
+
+function VerificationStage({
+  values,
+  errors,
+  onChange,
+  onExistingApplication,
+}: {
+  values: FormValues;
+  errors: Errors;
+  onChange: (name: string, value: unknown) => void;
+  onExistingApplication: (result: {
+    submitted?: boolean;
+    reference?: string;
+    email?: string;
+    verificationToken?: string;
+    step?: number;
+    reached?: number;
+    values?: Record<string, unknown>;
+  }) => void;
+}) {
+  const [code, setCode] = useState("");
+  const [sending, setSending] = useState(false);
+  const [verifying, setVerifying] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const email = String(values.email ?? "");
+  const verified = Boolean(values.emailVerified);
+  const challengeToken = String(values.challengeToken ?? "");
+
+  async function sendCode() {
+    setNotice(null);
+    setSending(true);
+    try {
+      const response = await fetch("/api/apply/verify/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      const body = (await response.json().catch(() => null)) as
+        | {
+            challengeToken?: string;
+            alreadyVerified?: boolean;
+            submitted?: boolean;
+            reference?: string;
+            email?: string;
+            verificationToken?: string;
+            step?: number;
+            reached?: number;
+            values?: Record<string, unknown>;
+            error?: string;
+          }
+        | null;
+      if (!response.ok) {
+        setNotice(body?.error ?? "A verification email cannot be sent yet. The mail service is not connected.");
+        return;
+      }
+      if (body?.alreadyVerified) {
+        onExistingApplication(body);
+        return;
+      }
+      if (!body?.challengeToken) {
+        setNotice("A verification email cannot be sent yet. The mail service is not connected.");
+        return;
+      }
+      onChange("challengeToken", body.challengeToken);
+      onChange("emailVerified", false);
+      setCode("");
+      setNotice("A verification code has been sent to this email address. Enter it below.");
+    } catch {
+      setNotice("A verification email cannot be sent yet. The mail service is not connected.");
+    } finally {
+      setSending(false);
+    }
+  }
+
+  async function confirmCode() {
+    setNotice(null);
+    setVerifying(true);
+    try {
+      const response = await fetch("/api/apply/verify/confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, code, challengeToken }),
+      });
+      const body = (await response.json().catch(() => null)) as
+        | {
+            verificationToken?: string;
+            email?: string;
+            submitted?: boolean;
+            reference?: string;
+            step?: number;
+            reached?: number;
+            values?: Record<string, unknown>;
+            error?: string;
+          }
+        | null;
+      if (!response.ok || !body?.verificationToken) {
+        setNotice(body?.error ?? "That verification code is invalid or has expired.");
+        return;
+      }
+      onExistingApplication(body);
+      setNotice(body.submitted ? null : "Email address verified.");
+    } catch {
+      setNotice("That verification code could not be checked. Try again.");
+    } finally {
+      setVerifying(false);
+    }
+  }
+
+  return (
+    <>
+      <section className="rounded-xl border border-unn-950/10 bg-unn-950/[0.03] p-5">
+        <h3 className="font-semibold">Before you apply</h3>
+        <ul className="mt-3 space-y-2 text-sm leading-relaxed text-unn-950/75">
+          {applicationInstructions.map((item) => (
+            <li key={item} className="flex gap-2">
+              <span className="mt-2 size-1.5 shrink-0 rounded-full bg-unn-600" />
+              <span>{item}</span>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="rounded-xl border border-unn-950/10 bg-unn-950/[0.03] p-5">
+        <h3 className="font-semibold">Verify your email address</h3>
+        <p className="mt-1 text-sm text-unn-950/60">
+          Verify this address once. If it has already been verified, the saved application continues from where it stopped.
+        </p>
+
+        <div className="mt-4">
+          <TextField
+            field={{
+              name: "email",
+              label: "Email address",
+              type: "email",
+              required: true,
+              disabled: verified,
+            }}
+            value={email}
+            error={errors.email}
+            onChange={(value) => onChange("email", value)}
+          />
+        </div>
+
+        {verified ? (
+          <p className="mt-4 rounded-lg border border-unn-200 bg-unn-50 px-4 py-3 text-sm text-unn-800">
+            {email} has been verified.
+          </p>
+        ) : (
+          <div className="mt-4 space-y-4">
+            <button
+              type="button"
+              onClick={sendCode}
+              disabled={sending || verifying}
+              className="inline-flex h-11 items-center rounded-lg bg-unn-600 px-5 text-sm font-semibold text-white transition-colors hover:bg-unn-500 disabled:opacity-60"
+            >
+              {sending ? "Checking email…" : challengeToken ? "Resend verification code" : "Continue"}
+            </button>
+
+            {challengeToken && (
+              <>
+                <TextField
+                  field={{
+                    name: "verificationCode",
+                    label: "Verification code",
+                    placeholder: "6-digit code",
+                    required: true,
+                  }}
+                  value={code}
+                  error={errors.verificationCode}
+                  onChange={(value) => setCode(value.replace(/\D/g, "").slice(0, 6))}
+                />
+                <button
+                  type="button"
+                  onClick={confirmCode}
+                  disabled={verifying || sending}
+                  className="inline-flex h-11 items-center rounded-lg border border-unn-950/15 px-5 text-sm font-medium transition-colors hover:border-unn-950/30 hover:bg-unn-950/5 disabled:opacity-60"
+                >
+                  {verifying ? "Checking code…" : "Verify email"}
+                </button>
+              </>
+            )}
+
+            {!challengeToken && errors.verificationCode && (
+              <p className="text-sm text-red-700">{errors.verificationCode}</p>
+            )}
+          </div>
+        )}
+
+        {notice && (
+          <p role="status" className="mt-4 text-sm text-unn-950/75">
+            {notice}
+          </p>
+        )}
+      </section>
+    </>
+  );
+}
+
 function DetailsFields({
   values,
   errors,
@@ -377,7 +746,7 @@ function DetailsFields({
   errors: Errors;
   onChange: (name: string, value: unknown) => void;
 }) {
-  const fields = steps[0].fields ?? [];
+  const fields = steps.find((item) => item.kind === "details")?.fields ?? [];
   const nameFields = fields.filter((field) => ["surname", "firstName", "otherNames"].includes(field.name));
   const remaining = fields.filter((field) => !["surname", "firstName", "otherNames"].includes(field.name));
   const children = childFields(values);
@@ -559,7 +928,7 @@ function DocumentsStage({
       return;
     }
     setFileError(undefined);
-    updateCertificate(index, { file });
+    updateCertificate(index, { file, stored: null });
   }
 
   return (
@@ -609,7 +978,7 @@ function DocumentsStage({
                       className="mt-2 inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg border border-unn-950/15 px-4 text-sm font-medium transition-colors hover:border-unn-950/30 hover:bg-unn-950/5 has-focus-visible:outline-2 has-focus-visible:outline-unn-600"
                     >
                       <Icon name="upload" className="size-4 text-unn-600" />
-                      {entry.file ? "Replace file" : "Upload"}
+                      {entry.file || entry.stored ? "Replace file" : "Upload"}
                     </label>
                     <input
                       id={inputId}
@@ -624,10 +993,10 @@ function DocumentsStage({
                     />
                   </div>
                 </div>
-                {entry.file && (
+                {(entry.file || entry.stored) && (
                   <p className="mt-3 flex items-center gap-2 text-sm text-unn-950/75">
                     <Icon name="file" className="size-4 text-unn-600" />
-                    {entry.file.name}
+                    {entry.file?.name ?? entry.stored?.name}
                   </p>
                 )}
               </fieldset>
@@ -652,8 +1021,15 @@ function DocumentsStage({
           key={document.name}
           document={document}
           files={(values[document.name] as File[]) ?? []}
+          storedFiles={storedFilesFor(values, document.name)}
           error={errors[document.name]}
           onChange={(files) => onChange(document.name, files)}
+          onStoredChange={(storedFiles) =>
+            onChange("storedDocuments", {
+              ...((values.storedDocuments as Record<string, StoredDraftFile[]>) ?? {}),
+              [document.name]: storedFiles,
+            })
+          }
         />
       ))}
     </div>
@@ -663,13 +1039,17 @@ function DocumentsStage({
 function FileField({
   document,
   files,
+  storedFiles = [],
   error,
   onChange,
+  onStoredChange,
 }: {
   document: DocumentSpec;
   files: File[];
+  storedFiles?: StoredDraftFile[];
   error?: string;
   onChange: (files: File[]) => void;
+  onStoredChange?: (files: StoredDraftFile[]) => void;
 }) {
   const [localError, setLocalError] = useState<string>();
   const message = localError ?? error;
@@ -689,6 +1069,7 @@ function FileField({
       return;
     }
     setLocalError(undefined);
+    if (!document.multiple) onStoredChange?.([]);
     onChange(document.multiple ? [...files, ...incoming] : incoming.slice(0, 1));
   }
 
@@ -716,7 +1097,7 @@ function FileField({
           className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg border border-unn-950/15 px-4 text-sm font-medium transition-colors hover:border-unn-950/30 hover:bg-unn-950/5 has-focus-visible:outline-2 has-focus-visible:outline-unn-600"
         >
           <Icon name="upload" className="size-4 text-unn-600" />
-          {files.length > 0 && !document.multiple ? "Replace file" : "Choose file"}
+          {(files.length > 0 || storedFiles.length > 0) && !document.multiple ? "Replace file" : "Choose file"}
         </label>
         <input
           id={inputId}
@@ -733,8 +1114,26 @@ function FileField({
         />
       </div>
 
-      {files.length > 0 && (
+      {(storedFiles.length > 0 || files.length > 0) && (
         <ul className="mt-4 space-y-2">
+          {storedFiles.map((file, index) => (
+            <li
+              key={`${file.key}-${index}`}
+              className="flex items-center gap-3 rounded-lg bg-unn-950/[0.04] px-3 py-2 text-sm"
+            >
+              <Icon name="file" className="size-4 shrink-0 text-unn-600" />
+              <span className="min-w-0 flex-1 truncate">{file.name}</span>
+              <span className="shrink-0 text-xs text-unn-950/50">{formatSize(file.size)}</span>
+              <button
+                type="button"
+                aria-label={`Remove ${file.name}`}
+                onClick={() => onStoredChange?.(storedFiles.filter((_, i) => i !== index))}
+                className="text-unn-950/45 transition-colors hover:text-red-700"
+              >
+                <Icon name="trash" className="size-4" />
+              </button>
+            </li>
+          ))}
           {files.map((file, index) => (
             <li
               key={`${file.name}-${index}`}
@@ -1022,18 +1421,6 @@ function EducationStage({
 
   return (
     <div className="space-y-8">
-      <TextField
-        field={{
-          name: "fullQualifications",
-          label: "Full qualifications",
-          type: "textarea",
-          required: true,
-        }}
-        value={(values.fullQualifications as string) ?? ""}
-        error={errors.fullQualifications}
-        onChange={(value) => onChange("fullQualifications", value)}
-      />
-
       <section className="space-y-4">
         <h3 className="text-sm font-semibold text-unn-950">Qualifications</h3>
         <RepeatList
@@ -1052,7 +1439,7 @@ function EducationStage({
                 onChange={(value) => change({ qualification: value })}
               />
               <TextField
-                field={{ name: `qualificationGrade${index}`, label: "Class / grade", required: true }}
+                field={{ name: `qualificationGrade${index}`, label: "Class / grade" }}
                 value={entry.grade}
                 onChange={(value) => change({ grade: value })}
               />
@@ -1105,8 +1492,12 @@ function EducationStage({
             label: "Upload list of publications with relevant details",
           }}
           files={(values.docPublications as File[]) ?? []}
+          storedFiles={storedFilesFor(values, "docPublications")}
           error={errors.docPublications}
           onChange={(files) => onChange("docPublications", files)}
+          onStoredChange={(storedFiles) =>
+            onChange("storedDocuments", { ...((values.storedDocuments as Record<string, StoredDraftFile[]>) ?? {}), docPublications: storedFiles })
+          }
         />
       )}
 
@@ -1302,7 +1693,95 @@ function RepeatList<T extends object>({
   );
 }
 
-function Acknowledgement({ reference, values }: { reference: string; values: FormValues }) {
+function SubmittedNotice({ message }: { message: string }) {
+  return (
+    <section className="mx-auto max-w-2xl rounded-2xl border border-white/10 bg-unn-900/70 p-6 text-center sm:p-10">
+      <span className="mx-auto grid size-14 place-items-center rounded-full bg-unn-600 text-white">
+        <Icon name="check" className="size-7" />
+      </span>
+      <h2 className="mt-5 font-display text-3xl font-semibold">Application already submitted</h2>
+      <p className="mt-3 leading-relaxed text-white/65">{message}</p>
+      <Link
+        href="/"
+        className="mt-8 inline-flex h-11 items-center justify-center rounded-lg px-4 text-sm font-medium text-white/70 transition-colors hover:text-white"
+      >
+        Back to home
+      </Link>
+    </section>
+  );
+}
+
+function mergeUploadedFiles(
+  values: FormValues,
+  uploaded: { document: string; key: string; size: number; contentType: string; originalName?: string; certificateName?: string }[],
+): FormValues {
+  const stored = { ...((values.storedDocuments as Record<string, StoredDraftFile[]>) ?? {}) };
+  const certificates = [...(values.certificates ?? [])];
+  let certificateIndex = 0;
+
+  for (const file of uploaded) {
+    const entry = {
+      name: file.originalName || file.key.split("/").pop() || "document",
+      key: file.key,
+      size: file.size,
+      contentType: file.contentType,
+    };
+    if (file.document === "docCertificate") {
+      while (certificateIndex < certificates.length && !certificates[certificateIndex]?.file) {
+        certificateIndex += 1;
+      }
+      if (certificates[certificateIndex]) {
+        certificates[certificateIndex] = { ...certificates[certificateIndex], stored: entry, file: null };
+      }
+      certificateIndex += 1;
+      continue;
+    }
+    stored[file.document] = [...(stored[file.document] ?? []), entry];
+  }
+
+  const next: FormValues = { ...values, storedDocuments: stored, certificates };
+  for (const document of ["docPublications", "docVision", "docNysc"]) {
+    if (uploaded.some((file) => file.document === document)) next[document] = [];
+  }
+  return next;
+}
+
+function collectApplicationFiles(values: FormValues) {
+  const files: {
+    document: string;
+    key: string;
+    size: number;
+    contentType: string;
+    originalName?: string;
+    certificateName?: string;
+  }[] = [];
+  const stored = (values.storedDocuments as Record<string, StoredDraftFile[]>) ?? {};
+  for (const [document, entries] of Object.entries(stored)) {
+    for (const entry of entries) {
+      files.push({ document, ...entry, originalName: entry.name });
+    }
+  }
+  for (const certificate of values.certificates ?? []) {
+    if (!certificate.stored) continue;
+    files.push({
+      document: "docCertificate",
+      ...certificate.stored,
+      originalName: certificate.stored.name,
+      certificateName: certificate.name,
+    });
+  }
+  return files;
+}
+
+function Acknowledgement({
+  reference,
+  values,
+  mailNotice,
+}: {
+  reference: string;
+  values: FormValues;
+  mailNotice: string | null;
+}) {
   const email = values.email as string;
 
   function download() {
@@ -1338,8 +1817,8 @@ function Acknowledgement({ reference, values }: { reference: string; values: For
         Application submitted
       </h2>
       <p className="mt-3 leading-relaxed text-white/65">
-        Your application for University Librarian has been submitted. A confirmation will be sent to{" "}
-        <span className="font-medium text-white">{email}</span>.
+        Your application for University Librarian has been submitted.{" "}
+        {mailNotice ?? `A confirmation will be sent to ${email}.`}
       </p>
 
       <div className={`${styles.printArea} mt-8 rounded-xl border border-unn-400/30 bg-unn-600/10 px-5 py-4`}>
@@ -1378,12 +1857,6 @@ function Acknowledgement({ reference, values }: { reference: string; values: For
       </div>
     </section>
   );
-}
-
-function generateReference() {
-  const digits = new Uint32Array(1);
-  crypto.getRandomValues(digits);
-  return `UNN/LIB/26/${String(digits[0] % 100000).padStart(5, "0")}`;
 }
 
 function formatSize(bytes: number) {

@@ -88,7 +88,7 @@ const faqs: FaqCategory[] = [
       {
         question: "Do I need to create an account or sign in?",
         answer:
-          "No. There is no applicant account, password or dashboard. You complete the application form, submit it, and every update is sent to the email address you provide.",
+          "No. There is no applicant account, password or dashboard. You verify your email address, complete the application form, submit it, and every update is sent to that email address.",
       },
       {
         question: "Who can apply for positions on this portal?",
@@ -124,7 +124,7 @@ const faqs: FaqCategory[] = [
       {
         question: "Can I save my application and finish it later?",
         answer:
-          "Because there is no applicant account, have every document scanned and ready before you start, and complete the form in one sitting.",
+          "There is no applicant account. Verify your email once, then return with the same address to continue from where you stopped. If an application with that email has already been submitted, the portal will say so.",
       },
       {
         question: "Can I change my application after submitting it?",

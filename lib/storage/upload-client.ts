@@ -14,6 +14,8 @@ type StoredFile = {
   key: string;
   size: number;
   contentType: string;
+  originalName?: string;
+  certificateName?: string;
 };
 
 async function readJson<T>(response: Response): Promise<T> {
@@ -41,53 +43,32 @@ export async function storeApplicationDocuments(values: FormValues) {
   );
 
   const files: StoredFile[] = [];
+  const certificateEntries = (values.certificates ?? []).filter((entry) => entry.file);
+
   for (const document of documents) {
     const selected = filesForDocument(document.name, values);
     if (selected.length > MAX_FILES_PER_DOCUMENT) {
       throw new Error(`${document.label} can include at most ${MAX_FILES_PER_DOCUMENT} files.`);
     }
-    for (const file of selected) {
-      const presign = await readJson<{
-        key: string;
-        uploadUrl: string;
-        headers: Record<string, string>;
-        contentType: string;
-      }>(
-        await fetch("/api/uploads/presign", {
+    for (const [index, file] of selected.entries()) {
+      const body = new FormData();
+      body.set("token", session.token);
+      body.set("document", document.name);
+      body.set("file", file);
+      const certificateName = document.name === "docCertificate" ? certificateEntries[index]?.name.trim() : "";
+      if (certificateName) body.set("certificateName", certificateName);
+
+      const stored = await readJson<StoredFile>(
+        await fetch("/api/uploads/store", {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            token: session.token,
-            document: document.name,
-            filename: file.name,
-            contentType: file.type,
-            size: file.size,
-          }),
+          body,
         }),
       );
-
-      const uploaded = await fetch(presign.uploadUrl, {
-        method: "PUT",
-        headers: presign.headers,
-        body: file,
+      files.push({
+        ...stored,
+        originalName: stored.originalName || file.name,
+        certificateName: stored.certificateName || certificateName || undefined,
       });
-      if (!uploaded.ok) {
-        throw new Error(`${file.name} could not be uploaded to storage.`);
-      }
-
-      const confirmed = await readJson<StoredFile>(
-        await fetch("/api/uploads/complete", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            token: session.token,
-            key: presign.key,
-            document: document.name,
-            size: file.size,
-          }),
-        }),
-      );
-      files.push(confirmed);
     }
   }
 

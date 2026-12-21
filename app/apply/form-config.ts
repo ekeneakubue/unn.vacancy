@@ -27,7 +27,13 @@ export type EmploymentEntry = { employer: string; post: string; date: string };
 export type PresentEmployment = { employer: string; post: string; salary: string };
 export type AssociationEntry = { association: string; membershipNumber: string; year: string };
 export type ExtracurricularEntry = { activity: string; organisation: string; period: string };
-export type CertificateEntry = { name: string; file: File | null };
+export type StoredDraftFile = {
+  name: string;
+  key: string;
+  size: number;
+  contentType: string;
+};
+export type CertificateEntry = { name: string; file: File | null; stored?: StoredDraftFile | null };
 
 export type Errors = Record<string, string>;
 
@@ -47,7 +53,7 @@ export type Field = {
 type Step = {
   title: string;
   description: string;
-  kind?: "details" | "education" | "employment" | "documents" | "referees" | "review";
+  kind?: "verify" | "details" | "education" | "employment" | "documents" | "referees" | "review";
   fields?: Field[];
 };
 
@@ -182,8 +188,13 @@ export const refereeFields = (number: number): Field[] => [
 
 export const steps: Step[] = [
   {
+    title: "Instructions & email verification",
+    description: "Read the instructions, then verify the email address that will receive every update.",
+    kind: "verify",
+  },
+  {
     title: "Your details",
-    description: "Use an email address you check regularly; all updates will be sent there.",
+    description: "Enter your personal details. The email address from the first step is used for every update.",
     kind: "details",
     fields: [
       { name: "surname", label: "Surname", required: true },
@@ -195,7 +206,7 @@ export const steps: Step[] = [
       { name: "nationality", label: "Select nationality", type: "select", options: nationalities, required: true },
       { name: "homeAddress", label: "Permanent home address", type: "textarea", required: true },
       { name: "postalAddress", label: "Current postal address", type: "textarea", required: true },
-      { name: "email", label: "Email address", type: "email", required: true },
+      { name: "email", label: "Email address", type: "email", hint: "To use a different address, return to the first step and verify it.", required: true, disabled: true },
       { name: "phone", label: "Phone number", type: "tel", placeholder: "+234…", required: true },
       { name: "childCount", label: "Number of children", type: "number", min: 0, max: 15, placeholder: "0" },
       { name: "stateOfOrigin", label: "State of origin", type: "select", options: nigerianStates },
@@ -290,6 +301,14 @@ export function validateStep(index: number, values: FormValues): Errors {
     }
   }
 
+  if (step.kind === "verify") {
+    if (!text("email")) errors.email = "Email address is required.";
+    else if (!emailPattern.test(text("email"))) errors.email = "Enter a valid email address.";
+    if (!values.emailVerified || String(values.verifiedEmail ?? "").trim().toLowerCase() !== text("email").toLowerCase()) {
+      errors.verificationCode = "Verify your email address before continuing.";
+    }
+  }
+
   if (step.kind === "details") {
     if (text("nin") && !/^\d{11}$/.test(text("nin"))) errors.nin = "Your NIN must be 11 digits.";
     if (text("lga")) {
@@ -317,16 +336,17 @@ export function validateStep(index: number, values: FormValues): Errors {
   }
 
   if (step.kind === "education") {
-    if (!text("fullQualifications")) errors.fullQualifications = "Full qualifications is required.";
-    if (!listComplete(values.qualifications, ["qualification", "grade", "year"], true)) {
-      errors.qualifications = "Complete the qualification, class or grade, and year for each entry.";
+    if (!listComplete(values.qualifications, ["qualification", "year"], true)) {
+      errors.qualifications = "Complete the qualification and year for each entry.";
     }
     if (!listComplete(values.experiences, ["role", "organisation", "period"], true)) {
       errors.experiences = "Complete the post or role, institution or organisation, and period for each entry.";
     }
     const publications = documents.find((document) => document.name === "docPublications");
     const publicationFiles = (values.docPublications as File[] | undefined) ?? [];
-    if (publications?.required && publicationFiles.length === 0) {
+    const storedPublications = ((values.storedDocuments as Record<string, { name: string }[]> | undefined) ?? {})
+      .docPublications ?? [];
+    if (publications?.required && publicationFiles.length === 0 && storedPublications.length === 0) {
       errors.docPublications = "Upload your list of publications with relevant details.";
     }
     if (!listComplete(values.institutions, ["institution", "programme", "period"], true)) {
@@ -361,12 +381,13 @@ export function validateStep(index: number, values: FormValues): Errors {
 
   if (step.kind === "documents") {
     const certificates = values.certificates ?? [];
-    if (certificates.length === 0 || certificates.some((entry) => !entry.name.trim() || !entry.file)) {
+    if (certificates.length === 0 || certificates.some((entry) => !entry.name.trim() || (!entry.file && !entry.stored))) {
       errors.certificates = "Enter the certificate name and upload the file for each certificate.";
     }
+    const stored = (values.storedDocuments as Record<string, { name: string }[]> | undefined) ?? {};
     for (const document of documents.filter((item) => item.uploadStep !== "education" && item.name !== "docCertificate")) {
       const files = (values[document.name] as File[] | undefined) ?? [];
-      if (document.required && files.length === 0) {
+      if (document.required && files.length === 0 && (stored[document.name] ?? []).length === 0) {
         errors[document.name] =
           document.name === "docVision"
             ? "Upload your vision and mission statement."
@@ -402,7 +423,13 @@ const textRow = (label: string, name: string): SummaryRow => ({
 
 const filesRow = (label: string, name: string): SummaryRow => ({
   label,
-  value: (values) => ((values[name] as File[] | undefined) ?? []).map((f) => f.name).join(", ") || "—",
+  value: (values) => {
+    const selected = ((values[name] as File[] | undefined) ?? []).map((file) => file.name);
+    const stored = (((values.storedDocuments as Record<string, { name: string }[]> | undefined) ?? {})[name] ?? []).map(
+      (file) => file.name,
+    );
+    return [...stored, ...selected].join(", ") || "—";
+  },
 });
 
 function listComplete<T extends Record<string, string>>(entries: T[] | undefined, keys: (keyof T)[], required: boolean) {
@@ -424,10 +451,26 @@ function listSummary<T extends Record<string, string>>(entries: T[] | undefined,
   return rows.join("\n") || "—";
 }
 
+export function qualificationSummary(entry: { qualification: string; grade: string; year: string }) {
+  const grade = entry.grade.trim();
+  return grade ? `${entry.qualification}, ${grade} (${entry.year})` : `${entry.qualification} (${entry.year})`;
+}
+
 export const summaryGroups: { title: string; step: number; rows: SummaryRow[] }[] = [
   {
-    title: "Your details",
+    title: "Instructions & email verification",
     step: 0,
+    rows: [
+      textRow("Email", "email"),
+      {
+        label: "Email verification",
+        value: (values) => (values.emailVerified ? "Verified" : "Not verified"),
+      },
+    ],
+  },
+  {
+    title: "Your details",
+    step: 1,
     rows: [
       { label: "Full names", value: (values) => applicantFullName(values) || "—" },
       textRow("Date of birth", "dateOfBirth"),
@@ -458,12 +501,11 @@ export const summaryGroups: { title: string; step: number; rows: SummaryRow[] }[
   },
   {
     title: "Educational Qualifications/Institutions Attended",
-    step: 1,
+    step: 2,
     rows: [
-      textRow("Full qualifications", "fullQualifications"),
       {
         label: "Qualifications",
-        value: (v) => listSummary(v.qualifications, (e) => `${e.qualification}, ${e.grade} (${e.year})`),
+        value: (v) => listSummary(v.qualifications, qualificationSummary),
       },
       {
         label: "Academic and administrative experience",
@@ -490,7 +532,7 @@ export const summaryGroups: { title: string; step: number; rows: SummaryRow[] }[
   },
   {
     title: "Employment History",
-    step: 2,
+    step: 3,
     rows: [
       {
         label: "Employment history",
@@ -516,7 +558,7 @@ export const summaryGroups: { title: string; step: number; rows: SummaryRow[] }[
   },
   {
     title: "Referees",
-    step: 3,
+    step: 4,
     rows: [1, 2, 3].map((n) => ({
       label: `Referee ${n}`,
       value: (v: FormValues) =>
@@ -530,13 +572,13 @@ export const summaryGroups: { title: string; step: number; rows: SummaryRow[] }[
   },
   {
     title: "Documents",
-    step: 4,
+    step: 5,
     rows: [
       {
         label: "Certificates",
         value: (v) =>
           (v.certificates ?? [])
-            .map((entry) => `${entry.name.trim() || "—"}: ${entry.file?.name ?? "—"}`)
+            .map((entry) => `${entry.name.trim() || "—"}: ${entry.file?.name ?? entry.stored?.name ?? "—"}`)
             .join("\n") || "—",
       },
       filesRow("Vision and mission statement", "docVision"),

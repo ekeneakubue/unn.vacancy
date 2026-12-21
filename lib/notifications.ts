@@ -1,5 +1,6 @@
 import "server-only";
 
+import { sendMail } from "@/lib/mail";
 import { prisma } from "@/lib/prisma";
 
 export type NotificationMessage = {
@@ -37,7 +38,7 @@ University of Nigeria, Nsukka`,
 
 {{applicant_name}} has applied for the post of {{position}} at the University of Nigeria, Nsukka, and has named you as a referee.
 
-Please reply to this email with your assessment of the applicant. Your reference will be treated in confidence and used only for this recruitment.
+Please submit your confidential assessment on the referee form of the UNN Recruitment Portal, using this email address and application reference {{reference}}. Your report will be treated in confidence and used only for this recruitment.
 
 Office of the Registrar
 University of Nigeria, Nsukka`,
@@ -101,4 +102,28 @@ export async function listNotificationTemplates(): Promise<NotificationMessage[]
     subject: row.subject,
     letter: row.letter,
   }));
+}
+
+export function fillNotificationTemplate(text: string, values: Record<string, string>) {
+  return text.replace(/\{\{\s*([a-z0-9_]+)\s*\}\}/gi, (_, name: string) => values[name] ?? "");
+}
+
+export async function sendNotificationTemplate(
+  key: string,
+  to: string,
+  values: Record<string, string>,
+  idempotencyKey?: string,
+) {
+  await listNotificationTemplates();
+  const template = await prisma.notificationTemplate.findUnique({ where: { key } });
+  if (!template) {
+    throw new Error("That notification template is no longer available.");
+  }
+
+  await sendMail({
+    to,
+    subject: fillNotificationTemplate(template.subject, values),
+    text: fillNotificationTemplate(template.letter, values),
+    idempotencyKey,
+  });
 }

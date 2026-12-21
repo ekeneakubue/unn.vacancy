@@ -1,3 +1,4 @@
+import { getCurrentStaff } from "@/lib/auth/staff";
 import { getR2Config } from "@/lib/storage/config";
 import {
   guidelineFilename,
@@ -12,6 +13,9 @@ import { prisma } from "@/lib/prisma";
 import { publishedVacancy } from "@/lib/vacancies";
 
 export async function POST(request: Request) {
+  if (!(await getCurrentStaff())) {
+    return Response.json({ error: "Sign in to continue." }, { status: 401 });
+  }
   if (!getR2Config()) {
     return Response.json({ error: "File storage is not connected." }, { status: 503 });
   }

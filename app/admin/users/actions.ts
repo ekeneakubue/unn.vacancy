@@ -2,6 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { Prisma } from "@/lib/generated/prisma/client";
+import { getCurrentStaff } from "@/lib/auth/staff";
 import { hashPassword } from "@/lib/password";
 import { prisma } from "@/lib/prisma";
 import { staffRoleEnum } from "@/lib/users";
@@ -18,6 +19,10 @@ export type StaffUserInput = {
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export async function createStaffUser(input: StaffUserInput) {
+  if (!(await getCurrentStaff())) {
+    return { error: "Sign in to continue." };
+  }
+
   const name = input.name.trim();
   const email = input.email.trim().toLowerCase();
   const phone = input.phone.trim();
@@ -73,6 +78,10 @@ export type StaffUserUpdateInput = {
 };
 
 export async function updateStaffUser(input: StaffUserUpdateInput) {
+  if (!(await getCurrentStaff())) {
+    return { error: "Sign in to continue." };
+  }
+
   const id = input.id.trim();
   const name = input.name.trim();
   const email = input.email.trim().toLowerCase();
@@ -127,6 +136,10 @@ export async function updateStaffUser(input: StaffUserUpdateInput) {
 }
 
 export async function deleteStaffUser(id: string) {
+  if (!(await getCurrentStaff())) {
+    return { error: "Sign in to continue." };
+  }
+
   const userId = id.trim();
   if (!userId) {
     return { error: "That staff account is no longer available to delete." };

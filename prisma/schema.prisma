@@ -52,6 +52,13 @@ enum ChildGender {
   FEMALE
 }
 
+enum RefereeRecommendation {
+  STRONGLY_RECOMMEND
+  RECOMMEND
+  RESERVATIONS
+  DO_NOT_RECOMMEND
+}
+
 enum DocumentKind {
   PUBLICATIONS
   CERTIFICATE
@@ -277,17 +284,52 @@ model ApplicantExtracurricular {
 }
 
 model ApplicantReferee {
-  id          String    @id @default(cuid())
+  id          String         @id @default(cuid())
   applicantId String
-  applicant   Applicant @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+  applicant   Applicant      @relation(fields: [applicantId], references: [id], onDelete: Cascade)
   number      Int
   name        String
   address     String
   email       String
   phone       String
+  report      RefereeReport?
 
   @@unique([applicantId, number])
   @@unique([applicantId, email])
+}
+
+/// Confidential assessment submitted by a named referee. Referees have no login.
+model RefereeReport {
+  id              String                 @id @default(cuid())
+  refereeId       String                 @unique
+  referee         ApplicantReferee       @relation(fields: [refereeId], references: [id], onDelete: Cascade)
+  position        String
+  institution     String
+  phone           String?
+  relationship    String
+  periodKnown     String
+  capacity        String
+  knowledge       String
+  suitability     String
+  recommendation  RefereeRecommendation
+  report          String
+  submittedAt     DateTime               @default(now())
+}
+
+/// In-progress application saved after email verification. Applicants have no login.
+model ApplicationDraft {
+  id          String   @id @default(cuid())
+  vacancySlug String
+  email       String
+  verifiedAt  DateTime
+  step        Int      @default(1)
+  reached     Int      @default(1)
+  values      Json
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([vacancySlug, email])
+  @@index([email])
 }
 
 /// Email templates edited in admin settings. Sending still depends on the mail service.

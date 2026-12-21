@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { getCurrentStaff } from "@/lib/auth/staff";
 import { Prisma } from "@/lib/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 
@@ -13,6 +14,10 @@ export type NotificationTemplateInput = {
 };
 
 export async function saveNotificationTemplate(input: NotificationTemplateInput) {
+  if (!(await getCurrentStaff())) {
+    return { error: "Sign in to continue." };
+  }
+
   const id = input.id.trim();
   const title = input.title.trim();
   const detail = input.detail.trim();
@@ -48,6 +53,10 @@ export async function saveNotificationTemplate(input: NotificationTemplateInput)
 }
 
 export async function deleteNotificationTemplate(id: string) {
+  if (!(await getCurrentStaff())) {
+    return { error: "Sign in to continue." };
+  }
+
   const templateId = id.trim();
   if (!templateId) {
     return { error: "That notification template is no longer available to delete." };

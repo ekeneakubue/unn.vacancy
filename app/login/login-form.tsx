@@ -1,22 +1,25 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { useRouter } from "next/navigation";
 import { Icon } from "../_components/icons";
 
 const inputClass =
   "h-12 w-full rounded-lg border border-unn-950/15 bg-unn-950/[0.03] pl-11 text-[0.9375rem] text-unn-950 placeholder:text-unn-950/35 transition-colors focus:border-unn-600 focus:bg-white focus:outline-none focus:ring-3 focus:ring-unn-600/15";
 
 export function LoginForm() {
+  const router = useRouter();
   const [showPassword, setShowPassword] = useState(false);
   const [capsLock, setCapsLock] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const email = String(data.get("email") ?? "").trim();
     const password = String(data.get("password") ?? "");
+    const remember = data.get("remember") === "on";
 
     if (!email || !password) {
       setError("Enter your staff email address and password.");
@@ -29,11 +32,24 @@ export function LoginForm() {
 
     setError(null);
     setSubmitting(true);
-    // No authentication service is connected yet.
-    setTimeout(() => {
+    try {
+      const response = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password, remember }),
+      });
+      const body = (await response.json().catch(() => null)) as { error?: string } | null;
+      if (!response.ok) {
+        setError(body?.error ?? "Sign-in failed. Try again.");
+        return;
+      }
+      router.replace("/admin");
+      router.refresh();
+    } catch {
+      setError("Sign-in failed. Try again.");
+    } finally {
       setSubmitting(false);
-      setError("Sign-in is not available yet. Please contact the ICT administrator.");
-    }, 600);
+    }
   }
 
   return (

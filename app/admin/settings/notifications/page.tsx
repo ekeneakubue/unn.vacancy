@@ -4,6 +4,7 @@ import { Suspense } from "react";
 import { Icon } from "../../../_components/icons";
 import { listNotificationTemplates } from "@/lib/notifications";
 import { Card, EmptyState, PageHeader } from "../../_components/ui";
+import { MailStatus } from "./mail-status";
 import { DeleteNotificationButton, EditNotificationButton } from "./notification-actions";
 
 export const metadata: Metadata = { title: "Notifications" };
@@ -27,11 +28,14 @@ export default function NotificationsSettingsPage() {
         </div>
       </div>
 
+      <MailStatus />
+
       <Suspense fallback={<Card className="px-5 py-10 text-sm text-unn-950/55">Loading notifications…</Card>}>
         <NotificationList />
       </Suspense>
       <p className="text-xs text-unn-950/50">
-        These messages are sent by email. Delivery starts once the mail service is connected.
+        These messages are sent through Resend once the mail service is connected. Placeholders such as{" "}
+        {"{{position}}"} and {"{{reference}}"} are filled in when the email is sent.
       </p>
     </div>
   );

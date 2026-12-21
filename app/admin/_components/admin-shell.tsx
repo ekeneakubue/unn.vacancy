@@ -2,7 +2,7 @@
 
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { Crest } from "../../_components/crest";
 import { Icon, type IconName } from "../../_components/icons";
 
@@ -18,10 +18,29 @@ const settingsNav: { href: string; label: string; icon: IconName; detail: string
   { href: "/admin/settings/notifications", label: "Notifications", icon: "bell", detail: "Email messages sent to applicants and referees" },
 ];
 
-export function AdminShell({ children }: { children: ReactNode }) {
+export function AdminShell({
+  children,
+  staff,
+}: {
+  children: ReactNode;
+  staff: { name: string; role: string; initials: string };
+}) {
   const pathname = usePathname();
+  const router = useRouter();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+
+  async function signOut() {
+    if (signingOut) return;
+    setSigningOut(true);
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
+    } finally {
+      router.replace("/login");
+      router.refresh();
+    }
+  }
 
   useEffect(() => {
     if (!settingsOpen) return;
@@ -101,21 +120,23 @@ export function AdminShell({ children }: { children: ReactNode }) {
           }`}
         >
           <span className="grid size-9 shrink-0 place-items-center rounded-full bg-unn-600 text-xs font-semibold">
-            RA
+            {staff.initials}
           </span>
           <span className="min-w-0 flex-1 leading-tight">
-            <span className="block truncate text-sm font-medium">Registrar Admin</span>
-            <span className="block truncate text-xs text-white/50">Profile</span>
+            <span className="block truncate text-sm font-medium">{staff.name}</span>
+            <span className="block truncate text-xs text-white/50">{staff.role}</span>
           </span>
           <Icon name="chevronRight" className="size-4 text-white/40" />
         </Link>
-        <Link
-          href="/login"
-          className="mt-1 flex items-center gap-3 rounded-lg px-3 py-2 text-sm text-white/60 transition-colors hover:bg-white/[0.06] hover:text-white"
+        <button
+          type="button"
+          onClick={signOut}
+          disabled={signingOut}
+          className="mt-1 flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm text-white/60 transition-colors hover:bg-white/[0.06] hover:text-white disabled:opacity-60"
         >
           <Icon name="logout" className="size-4.5" />
-          Sign out
-        </Link>
+          {signingOut ? "Signing out…" : "Sign out"}
+        </button>
       </div>
     </div>
   );
@@ -168,7 +189,7 @@ export function AdminShell({ children }: { children: ReactNode }) {
               aria-label="Profile"
               className="grid size-9 place-items-center rounded-full bg-unn-600 text-xs font-semibold text-white"
             >
-              RA
+              {staff.initials}
             </Link>
           </div>
         </header>

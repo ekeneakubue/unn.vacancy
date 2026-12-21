@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import Link from "next/link";
+import { redirect } from "next/navigation";
+import { getCurrentStaff } from "@/lib/auth/staff";
 import { Backdrop } from "../_components/backdrop";
 import { Crest } from "../_components/crest";
 import { Icon, type IconName } from "../_components/icons";
@@ -17,9 +20,17 @@ const assurances: { icon: IconName; text: string }[] = [
   { icon: "shieldCheck", text: "Always check that the address bar shows the official UNN portal." },
 ];
 
+async function RedirectSignedInStaff() {
+  if (await getCurrentStaff()) redirect("/admin");
+  return null;
+}
+
 export default function AdminLoginPage() {
   return (
     <div className="relative isolate flex min-h-dvh flex-col bg-unn-950 text-white">
+      <Suspense fallback={null}>
+        <RedirectSignedInStaff />
+      </Suspense>
       <Backdrop />
 
       <main className="relative z-10 mx-auto grid w-full max-w-6xl flex-1 items-center gap-12 px-5 py-10 sm:px-8 lg:grid-cols-[1fr_26rem] lg:gap-20">
