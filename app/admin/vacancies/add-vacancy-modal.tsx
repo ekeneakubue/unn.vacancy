@@ -7,7 +7,7 @@ import { Icon } from "../../_components/icons";
 import type { Vacancy } from "../../_data/vacancies";
 import { GuidelineDialog } from "../../_components/guideline-dialog";
 import { guidelineFileProblem, uploadVacancyGuideline } from "@/lib/storage/guideline-client";
-import { publishVacancy, saveVacancyChanges } from "./actions";
+import { deleteVacancy, publishVacancy, saveVacancyChanges } from "./actions";
 
 const categories = ["Management", "Academic Staff", "Senior Non-Teaching Staff", "Junior Staff"];
 
@@ -78,6 +78,7 @@ export function DeleteVacancyButton({ vacancy }: { vacancy: Vacancy }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const router = useRouter();
 
   useEffect(() => {
     if (!open) return;
@@ -127,14 +128,17 @@ export function DeleteVacancyButton({ vacancy }: { vacancy: Vacancy }) {
     setSubmitting(false);
   }
 
-  function confirmDelete() {
+  async function confirmDelete() {
     setError(null);
     setSubmitting(true);
-    // Vacancies are not stored until the portal backend is connected.
-    window.setTimeout(() => {
-      setSubmitting(false);
-      setError("Vacancies cannot be deleted yet. Vacancy storage is not connected.");
-    }, 500);
+    const result = await deleteVacancy(vacancy.slug);
+    setSubmitting(false);
+    if (result.error) {
+      setError(result.error);
+      return;
+    }
+    close();
+    router.refresh();
   }
 
   return (

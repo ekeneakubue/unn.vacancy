@@ -228,3 +228,58 @@ export async function publishVacancy(input: VacancyPublishInput) {
   revalidatePath("/vacancies");
   return { error: null };
 }
+
+export async function deleteVacancy(slug: string) {
+  if (!(await getCurrentStaff())) {
+    return { error: "Sign in to continue." };
+  }
+
+  const vacancySlugValue = slug.trim();
+  if (!vacancySlugValue) {
+    return { error: "That vacancy is no longer available to delete." };
+  }
+
+  const vacancy = await prisma.vacancy.findUnique({
+    where: { slug: vacancySlugValue },
+    select: {
+      id: true,
+      slug: true,
+      guidelinesKey: true,
+      _count: { select: { applicants: true } },
+    },
+  });
+  if (!vacancy) {
+    return { error: "That vacancy is no longer available to delete." };
+  }
+  if (vacancy._count.applicants > 0) {
+    return { error: "This vacancy has submitted applications and cannot be deleted." };
+  }
+
+  try {
+    await prisma.$transaction([
+      prisma.applicationDraft.deleteMany({ where: { vacancySlug: vacancy.slug } }),
+      prisma.vacancy.delete({ where: { id: vacancy.id } }),
+    ]);
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+      return { error: "That vacancy is no longer available to delete." };
+    }
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") {
+      return { error: "This vacancy has submitted applications and cannot be deleted." };
+    }
+    return { error: "The vacancy could not be deleted." };
+  }
+
+  if (vacancy.guidelinesKey) {
+    try {
+      await deleteObject(vacancy.guidelinesKey);
+    } catch {
+      // The vacancy record is already removed. A leftover guideline PDF can be cleared later.
+    }
+  }
+
+  revalidatePath("/admin/vacancies");
+  revalidatePath("/admin");
+  revalidatePath("/vacancies");
+  return { error: null };
+}

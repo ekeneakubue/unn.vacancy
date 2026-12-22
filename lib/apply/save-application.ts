@@ -2,6 +2,7 @@ import "server-only";
 
 import { randomInt } from "node:crypto";
 import { applicantFullName, childCountValue, qualificationSummary, type FormValues } from "@/app/apply/form-config";
+import { lgasForState } from "@/app/apply/nigerian-lgas";
 import { findApplyVacancy } from "@/lib/apply/application-state";
 import { prisma } from "@/lib/prisma";
 import type { ChildGender, DocumentKind, MaritalStatus } from "@/lib/generated/prisma/enums";
@@ -28,6 +29,7 @@ const childGenderMap: Record<string, ChildGender> = {
 };
 
 const documentKindMap: Record<string, DocumentKind> = {
+  docApplicationLetter: "APPLICATION_LETTER",
   docPublications: "PUBLICATIONS",
   docCertificate: "CERTIFICATE",
   docVision: "VISION_STATEMENT",
@@ -68,8 +70,37 @@ export async function saveSubmittedApplication(values: FormValues, files: Stored
   const maritalStatus = maritalStatusMap[text(values, "maritalStatus")];
   if (!maritalStatus) throw new Error("Select a marital status.");
 
-  const childCount = Math.max(0, childCountValue(values));
+  const childCountRaw = text(values, "childCount");
+  const childCount = childCountValue(values);
+  if (!childCountRaw || childCount < 0 || childCount > 15) {
+    throw new Error("Enter the number of children as a whole number from 0 to 15.");
+  }
+  const stateOfOrigin = text(values, "stateOfOrigin");
+  const lga = text(values, "lga");
+  if (!stateOfOrigin) throw new Error("Select a state of origin.");
+  if (!lga) throw new Error("Select a local government area.");
+  if (!lgasForState(stateOfOrigin).includes(lga)) {
+    throw new Error("Select a local government area in the chosen state.");
+  }
+
+  const employmentRows = values.employment ?? [];
+  if (
+    employmentRows.some((row) => {
+      const filled = [row.employer, row.post, row.date].map((value) => value.trim());
+      return filled.some(Boolean) && !filled.every(Boolean);
+    })
+  ) {
+    throw new Error("Complete the previous employer, post held and date for each employment row you enter.");
+  }
+  const employment = completeRows(employmentRows, ["employer", "post", "date"]);
+  if (employment.length === 0) throw new Error("Enter at least one previous employment.");
   const present = values.presentEmployment ?? { employer: "", post: "", salary: "" };
+  if (!present.employer.trim() || !present.post.trim() || !present.salary.trim()) {
+    throw new Error("Complete the employer, post and salary for present employment.");
+  }
+  if (!files.some((file) => file.document === "docNysc")) {
+    throw new Error("Upload your NYSC discharge certificate or evidence of exception.");
+  }
 
   for (let attempt = 0; attempt < 5; attempt++) {
     const reference = createReference();
@@ -91,8 +122,8 @@ export async function saveSubmittedApplication(values: FormValues, files: Stored
           email,
           phone: text(values, "phone"),
           childCount,
-          stateOfOrigin: optional(values, "stateOfOrigin"),
-          lga: optional(values, "lga"),
+          stateOfOrigin,
+          lga,
           nin: text(values, "nin"),
           altPhone: optional(values, "altPhone"),
           fullQualifications:
@@ -154,7 +185,7 @@ export async function saveSubmittedApplication(values: FormValues, files: Stored
             })),
           },
           employment: {
-            create: completeRows(values.employment, ["employer", "post", "date"]).map((row, index) => ({
+            create: employment.map((row, index) => ({
               ...row,
               sortOrder: index + 1,
             })),

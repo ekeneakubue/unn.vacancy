@@ -114,12 +114,12 @@ const faqs: FaqCategory[] = [
       {
         question: "Which documents will I need to upload?",
         answer:
-          "Typically a list of publications arranged in chronological order, all certificates claimed, a vision and mission statement of not more than two pages, and an NYSC discharge certificate or evidence of exception where applicable. The exact list is in the Application Guidelines for each position.",
+          "Typically an application letter, a list of publications arranged in chronological order, all certificates claimed, a vision and mission statement of not more than two pages, and an NYSC discharge certificate or evidence of exception. The exact list is in the Application Guidelines for each position.",
       },
       {
         question: "What file formats and sizes are accepted?",
         answer:
-          "Your list of publications and vision statement must be PDFs; certificates and NYSC evidence may be PDF, JPG or PNG. Each file can be up to 2 MB, except the publications list, which can be up to 5 MB. Scan documents clearly and in full, as unreadable files may delay screening.",
+          "Your application letter, list of publications and vision statement must be PDFs; certificates and NYSC evidence may be PDF, JPG or PNG. Each file can be up to 2 MB, except the publications list, which can be up to 5 MB. Scan documents clearly and in full, as unreadable files may delay screening.",
       },
       {
         question: "Can I save my application and finish it later?",

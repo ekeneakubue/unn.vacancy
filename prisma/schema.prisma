@@ -53,6 +53,7 @@ enum ChildGender {
 }
 
 enum DocumentKind {
+  APPLICATION_LETTER
   PUBLICATIONS
   CERTIFICATE
   VISION_STATEMENT

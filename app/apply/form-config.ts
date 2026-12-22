@@ -141,6 +141,14 @@ export type DocumentSpec = {
 
 export const documents: DocumentSpec[] = [
   {
+    name: "docApplicationLetter",
+    label: "Application Letter Upload",
+    formats: "PDF",
+    accept: PDF,
+    maxMB: 2,
+    required: true,
+  },
+  {
     name: "docPublications",
     label: "List of publications with relevant details",
     formats: "PDF",
@@ -175,7 +183,7 @@ export const documents: DocumentSpec[] = [
     formats: "PDF, JPG, PNG",
     accept: PDF_IMAGE,
     maxMB: 2,
-    required: false,
+    required: true,
   },
 ];
 
@@ -208,9 +216,9 @@ export const steps: Step[] = [
       { name: "postalAddress", label: "Current postal address", type: "textarea", required: true },
       { name: "email", label: "Email address", type: "email", hint: "To use a different address, return to the first step and verify it.", required: true, disabled: true },
       { name: "phone", label: "Phone number", type: "tel", placeholder: "+234…", required: true },
-      { name: "childCount", label: "Number of children", type: "number", min: 0, max: 15, placeholder: "0" },
-      { name: "stateOfOrigin", label: "State of origin", type: "select", options: nigerianStates },
-      { name: "lga", label: "Local Government Area", type: "select" },
+      { name: "childCount", label: "Number of children", type: "number", min: 0, max: 15, placeholder: "0", required: true },
+      { name: "stateOfOrigin", label: "State of origin", type: "select", options: nigerianStates, required: true },
+      { name: "lga", label: "Local Government Area", type: "select", required: true },
       { name: "nin", label: "National Identification Number (NIN)", hint: "11 digits.", required: true },
       { name: "altPhone", label: "Alternative telephone number", type: "tel" },
     ],
@@ -232,7 +240,7 @@ export const steps: Step[] = [
   },
   {
     title: "Document uploads",
-    description: "Upload all certificates claimed, the vision and mission statement, and NYSC evidence.",
+    description: "Upload your application letter, all certificates claimed, the vision and mission statement, and NYSC evidence.",
     kind: "documents",
   },
   {
@@ -311,7 +319,12 @@ export function validateStep(index: number, values: FormValues): Errors {
 
   if (step.kind === "details") {
     if (text("nin") && !/^\d{11}$/.test(text("nin"))) errors.nin = "Your NIN must be 11 digits.";
-    if (text("lga")) {
+    if (!text("stateOfOrigin")) errors.stateOfOrigin = "State of origin is required.";
+    if (!text("lga")) {
+      errors.lga = text("stateOfOrigin")
+        ? "Local Government Area is required."
+        : "Select a state of origin before choosing a local government area.";
+    } else {
       const options = lgasForState(text("stateOfOrigin"));
       if (!text("stateOfOrigin")) errors.lga = "Select a state of origin before choosing a local government area.";
       else if (!options.includes(text("lga"))) errors.lga = "Select a local government area in the chosen state.";
@@ -364,12 +377,14 @@ export function validateStep(index: number, values: FormValues): Errors {
   }
 
   if (step.kind === "employment") {
-    if (!listComplete(values.employment, ["employer", "post", "date"], false) || !hasCompleteRow(values.employment, ["employer", "post", "date"])) {
+    if (!hasCompleteRow(values.employment, ["employer", "post", "date"])) {
+      errors.employment = "Employment history is required.";
+    } else if (!listComplete(values.employment, ["employer", "post", "date"], false)) {
       errors.employment = "Complete the previous employer, post held and date for each employment row you enter.";
     }
     const present = values.presentEmployment ?? { employer: "", post: "", salary: "" };
     if (!present.employer.trim() || !present.post.trim() || !present.salary.trim()) {
-      errors.presentEmployment = "Complete the employer, post and salary for present employment.";
+      errors.presentEmployment = "Present employment is required.";
     }
     if (!listComplete(values.associations, ["association", "membershipNumber", "year"], true)) {
       errors.associations = "Complete the association, membership number and year for each entry.";
@@ -389,9 +404,13 @@ export function validateStep(index: number, values: FormValues): Errors {
       const files = (values[document.name] as File[] | undefined) ?? [];
       if (document.required && files.length === 0 && (stored[document.name] ?? []).length === 0) {
         errors[document.name] =
-          document.name === "docVision"
-            ? "Upload your vision and mission statement."
-            : `Upload your ${document.label.toLowerCase()}.`;
+          document.name === "docApplicationLetter"
+            ? "Upload your application letter."
+            : document.name === "docVision"
+              ? "Upload your vision and mission statement."
+              : document.name === "docNysc"
+                ? "Upload your NYSC discharge certificate or evidence of exception."
+                : `Upload your ${document.label.toLowerCase()}.`;
       }
     }
   }
@@ -574,6 +593,7 @@ export const summaryGroups: { title: string; step: number; rows: SummaryRow[] }[
     title: "Documents",
     step: 5,
     rows: [
+      filesRow("Application letter", "docApplicationLetter"),
       {
         label: "Certificates",
         value: (v) =>

@@ -51,9 +51,11 @@ export function ApplicationForm() {
   const [reference, setReference] = useState<string | null>(null);
   const [submittedNotice, setSubmittedNotice] = useState<string | null>(null);
   const [mailNotice, setMailNotice] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const current = steps[step];
+  const busy = saving || submitting;
 
   useEffect(() => {
     if (firstRender.current) {
@@ -171,51 +173,87 @@ export function ApplicationForm() {
     return response.ok;
   }
 
-  function goTo(target: number) {
+  function showStep(target: number) {
     setErrors({});
+    setSubmitError(null);
     setStep(target);
+  }
+
+  function focusFirstError(found: Errors) {
+    const [first] = Object.keys(found);
+    if (first) {
+      setTimeout(() => formRef.current?.querySelector<HTMLElement>(`[name="${first}"]`)?.focus(), 0);
+    }
   }
 
   function validate(target: number) {
     const found = validateStep(target, values);
     setErrors(found);
-    const [first] = Object.keys(found);
-    if (first) {
-      setTimeout(() => formRef.current?.querySelector<HTMLElement>(`[name="${first}"]`)?.focus(), 0);
+    focusFirstError(found);
+    return !Object.keys(found).length;
+  }
+
+  async function requestStep(target: number) {
+    if (busy || target < 0 || target >= steps.length || target === step) return;
+    if (target < step) {
+      showStep(target);
+      return;
     }
-    return !first;
+
+    for (let index = step; index < target; index++) {
+      const found = validateStep(index, values);
+      if (Object.keys(found).length > 0) {
+        setStep(index);
+        setErrors(found);
+        setSubmitError(null);
+        focusFirstError(found);
+        return;
+      }
+      if (steps[index]?.kind === "verify" && !(await emailIsVerified(values))) {
+        setStep(index);
+        setErrors({ verificationCode: "Verify your email address before continuing." });
+        setSubmitError(null);
+        return;
+      }
+    }
+
+    showStep(target);
   }
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault();
-    if (submitting) return;
+    if (busy) return;
     if (step < steps.length - 1) {
       if (!validate(step)) return;
-      if (current.kind === "verify" && !(await emailIsVerified(values))) {
-        setErrors({ verificationCode: "Verify your email address before continuing." });
-        return;
-      }
-      const nextReached = Math.max(reached, step + 1);
+      setSaving(true);
+      setSubmitError(null);
       try {
+        if (current.kind === "verify" && !(await emailIsVerified(values))) {
+          setErrors({ verificationCode: "Verify your email address before continuing." });
+          return;
+        }
+        const nextReached = Math.max(reached, step + 1);
         await persistDraft(step + 1, nextReached, values);
+        setReached(nextReached);
+        showStep(step + 1);
       } catch (error) {
         setSubmitError(error instanceof Error ? error.message : "The application could not be saved.");
-        return;
+      } finally {
+        setSaving(false);
       }
-      setReached(nextReached);
-      goTo(step + 1);
       return;
     }
     for (let index = 0; index < steps.length; index++) {
       const found = validateStep(index, values);
       if (Object.keys(found).length > 0) {
-        goTo(index);
+        setStep(index);
         setErrors(found);
+        focusFirstError(found);
         return;
       }
     }
     if (!(await emailIsVerified(values))) {
-      goTo(0);
+      setStep(0);
       setErrors({ verificationCode: "Verify your email address before continuing." });
       return;
     }
@@ -280,7 +318,7 @@ export function ApplicationForm() {
 
   return (
     <div className="grid gap-8 lg:grid-cols-[17rem_1fr] xl:gap-12">
-      <Stepper step={step} reached={reached} onSelect={goTo} />
+      <Stepper step={step} reached={reached} onSelect={requestStep} />
 
       <form
         ref={formRef}
@@ -377,10 +415,11 @@ export function ApplicationForm() {
                 <section key={group.title} className="rounded-xl border border-unn-950/10 bg-unn-950/[0.03]">
                   <div className="flex items-center justify-between border-b border-unn-950/10 px-5 py-3">
                     <h3 className="font-semibold">{group.title}</h3>
-                    <button
+                      <button
                       type="button"
-                      onClick={() => goTo(group.step)}
-                      className="text-sm font-medium text-unn-700 underline-offset-4 hover:underline"
+                      onClick={() => requestStep(group.step)}
+                      disabled={busy}
+                      className="text-sm font-medium text-unn-700 underline-offset-4 hover:underline disabled:opacity-50"
                     >
                       Edit
                     </button>
@@ -421,8 +460,8 @@ export function ApplicationForm() {
         <div className="flex items-center justify-between gap-3 border-t border-unn-950/10 px-6 py-5 sm:px-8">
           <button
             type="button"
-            onClick={() => goTo(step - 1)}
-            disabled={step === 0}
+            onClick={() => requestStep(step - 1)}
+            disabled={step === 0 || busy}
             className="inline-flex h-11 items-center gap-2 rounded-lg border border-unn-950/15 px-5 text-sm font-medium transition-colors hover:border-unn-950/30 hover:bg-unn-950/5 disabled:invisible"
           >
             <Icon name="arrowLeft" className="size-4" />
@@ -430,15 +469,25 @@ export function ApplicationForm() {
           </button>
           <button
             type="submit"
-            disabled={submitting}
-            className="inline-flex h-11 items-center gap-2 rounded-lg bg-unn-600 px-6 text-sm font-semibold text-white transition-colors hover:bg-unn-500 disabled:opacity-60"
+            disabled={busy}
+            aria-busy={busy}
+            className="inline-flex h-11 items-center gap-2 rounded-lg bg-unn-600 px-6 text-sm font-semibold text-white transition-colors hover:bg-unn-500 disabled:cursor-wait disabled:opacity-70"
           >
-            {submitting
-              ? "Storing documents…"
-              : step === steps.length - 1
-                ? "Submit application"
-                : "Save and continue"}
-            <Icon name={step === steps.length - 1 ? "check" : "arrowRight"} className="size-4" />
+            {saving
+              ? "Saving…"
+              : submitting
+                ? "Storing documents…"
+                : step === steps.length - 1
+                  ? "Submit application"
+                  : "Save and continue"}
+            {busy ? (
+              <span
+                className="size-4 animate-spin rounded-full border-2 border-white/30 border-t-white"
+                aria-hidden="true"
+              />
+            ) : (
+              <Icon name={step === steps.length - 1 ? "check" : "arrowRight"} className="size-4" />
+            )}
           </button>
         </div>
       </form>
@@ -453,7 +502,7 @@ function Stepper({
 }: {
   step: number;
   reached: number;
-  onSelect: (index: number) => void;
+  onSelect: (index: number) => void | Promise<void>;
 }) {
   return (
     <>
@@ -473,17 +522,21 @@ function Stepper({
         <ol className="mt-4 flex gap-2 overflow-x-auto pb-1" aria-label="Application steps">
           {steps.map((item, index) => {
             const active = index === step;
+            const locked = index > reached;
             return (
               <li key={item.title} className="shrink-0">
                 <button
                   type="button"
                   onClick={() => onSelect(index)}
+                  disabled={locked}
                   aria-current={active ? "step" : undefined}
                   aria-label={`${item.title}, step ${index + 1}`}
                   className={`grid size-9 place-items-center rounded-full text-xs font-semibold transition-colors ${
                     active
                       ? "bg-unn-600 text-white"
-                      : "border border-white/20 text-white/70 hover:border-white/40 hover:text-white"
+                      : locked
+                        ? "cursor-not-allowed border border-white/10 text-white/30"
+                        : "border border-white/20 text-white/70 hover:border-white/40 hover:text-white"
                   }`}
                 >
                   {index + 1}
@@ -499,15 +552,19 @@ function Stepper({
           {steps.map((item, index) => {
             const done = index < reached;
             const active = index === step;
+            const locked = index > reached;
             return (
               <li key={item.title}>
                 <button
                   type="button"
                   onClick={() => onSelect(index)}
+                  disabled={locked}
                   aria-current={active ? "step" : undefined}
-                  className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition-colors hover:bg-white/[0.04] hover:text-white ${
-                    active ? "bg-white/[0.07] font-medium text-white" : "text-white/70"
-                  }`}
+                  className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition-colors ${
+                    locked
+                      ? "cursor-not-allowed text-white/30"
+                      : "hover:bg-white/[0.04] hover:text-white"
+                  } ${active ? "bg-white/[0.07] font-medium text-white" : locked ? "" : "text-white/70"}`}
                 >
                   <span
                     className={`grid size-7 shrink-0 place-items-center rounded-full text-xs font-semibold ${
@@ -908,8 +965,12 @@ function DocumentsStage({
 }) {
   const certificates = values.certificates ?? [{ name: "", file: null }];
   const certificateSpec = documents.find((document) => document.name === "docCertificate");
+  const applicationLetter = documents.find((document) => document.name === "docApplicationLetter");
   const laterDocuments = documents.filter(
-    (document) => document.uploadStep !== "education" && document.name !== "docCertificate",
+    (document) =>
+      document.uploadStep !== "education" &&
+      document.name !== "docCertificate" &&
+      document.name !== "docApplicationLetter",
   );
   const [fileError, setFileError] = useState<string>();
 
@@ -933,6 +994,22 @@ function DocumentsStage({
 
   return (
     <div className="space-y-8">
+      {applicationLetter && (
+        <FileField
+          document={applicationLetter}
+          files={(values.docApplicationLetter as File[]) ?? []}
+          storedFiles={storedFilesFor(values, "docApplicationLetter")}
+          error={errors.docApplicationLetter}
+          onChange={(files) => onChange("docApplicationLetter", files)}
+          onStoredChange={(storedFiles) =>
+            onChange("storedDocuments", {
+              ...((values.storedDocuments as Record<string, StoredDraftFile[]>) ?? {}),
+              docApplicationLetter: storedFiles,
+            })
+          }
+        />
+      )}
+
       <section className="space-y-4">
         <div>
           <h3 className="text-sm font-semibold text-unn-950">
@@ -1207,7 +1284,10 @@ function EmploymentStage({
   return (
     <div className="space-y-8">
       <section className="space-y-4">
-        <h3 className="text-sm font-semibold text-unn-950">Employment History</h3>
+        <h3 className="text-sm font-semibold text-unn-950">
+          Employment History
+          <span className="text-unn-600"> *</span>
+        </h3>
         <div className="overflow-x-auto rounded-xl border border-unn-950/10">
           <table className="w-full min-w-[36rem] border-collapse text-left text-sm">
             <thead className="bg-unn-950/[0.04] text-xs uppercase tracking-wider text-unn-950/55">
@@ -1294,7 +1374,10 @@ function EmploymentStage({
       </section>
 
       <section className="space-y-4">
-        <h3 className="text-sm font-semibold text-unn-950">Present Employment</h3>
+        <h3 className="text-sm font-semibold text-unn-950">
+          Present Employment
+          <span className="text-unn-600"> *</span>
+        </h3>
         <div className="overflow-x-auto rounded-xl border border-unn-950/10">
           <table className="w-full min-w-[32rem] border-collapse text-left text-sm">
             <thead className="bg-unn-950/[0.04] text-xs uppercase tracking-wider text-unn-950/55">
@@ -1740,8 +1823,9 @@ function mergeUploadedFiles(
   }
 
   const next: FormValues = { ...values, storedDocuments: stored, certificates };
-  for (const document of ["docPublications", "docVision", "docNysc"]) {
-    if (uploaded.some((file) => file.document === document)) next[document] = [];
+  for (const document of documents) {
+    if (document.name === "docCertificate") continue;
+    if (uploaded.some((file) => file.document === document.name)) next[document.name] = [];
   }
   return next;
 }

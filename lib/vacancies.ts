@@ -80,28 +80,12 @@ export async function listAdminVacancies(): Promise<AdminVacancy[]> {
     orderBy: { createdAt: "asc" },
     include: { _count: { select: { applicants: true } } },
   });
-  const bySlug = new Map(rows.map((row) => [row.slug, row]));
 
-  const listed = publishedVacancies.map((vacancy) => {
-    const row = bySlug.get(vacancy.slug);
-    if (!row) return { ...vacancy, status: "Open" as const, applicantCount: 0 };
-    return {
-      ...toVacancy(row),
-      status: statusFromDb[row.status],
-      applicantCount: row._count.applicants,
-    };
-  });
-
-  for (const row of rows) {
-    if (publishedVacancies.some((vacancy) => vacancy.slug === row.slug)) continue;
-    listed.push({
-      ...toVacancy(row),
-      status: statusFromDb[row.status],
-      applicantCount: row._count.applicants,
-    });
-  }
-
-  return listed;
+  return rows.map((row) => ({
+    ...toVacancy(row),
+    status: statusFromDb[row.status],
+    applicantCount: row._count.applicants,
+  }));
 }
 
 export async function listOpenVacancies(): Promise<Vacancy[]> {
