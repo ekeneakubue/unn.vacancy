@@ -1,9 +1,12 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { Prisma } from "@/lib/generated/prisma/client";
 import { getApplicantDetail } from "@/lib/applicants";
 import { getCurrentStaff } from "@/lib/auth/staff";
+import { mailConfigured } from "@/lib/mail";
+import { sendNotificationTemplate } from "@/lib/notifications";
 import { prisma } from "@/lib/prisma";
 import { deleteObject } from "@/lib/storage/r2";
 
@@ -68,5 +71,81 @@ export async function deleteApplicant(id: string) {
   );
 
   refreshApplicantViews();
+  return { error: null };
+}
+
+async function requestOrigin() {
+  const headerList = await headers();
+  const host = headerList.get("x-forwarded-host") ?? headerList.get("host");
+  if (!host) return null;
+  const proto = headerList.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https");
+  return `${proto}://${host}`;
+}
+
+export async function sendRefereeReminder(applicantId: string, refereeNumber: number) {
+  if (!(await getCurrentStaff())) {
+    return { error: "Sign in to continue." };
+  }
+
+  const id = applicantId.trim();
+  if (!id || ![1, 2, 3].includes(refereeNumber)) {
+    return { error: "That referee is not on this application." };
+  }
+
+  if (!mailConfigured()) {
+    return { error: "A reminder cannot be sent yet. The mail service is not connected." };
+  }
+
+  const applicant = await prisma.applicant.findUnique({
+    where: { id },
+    select: {
+      reference: true,
+      fullName: true,
+      vacancy: { select: { title: true } },
+      referees: {
+        where: { number: refereeNumber },
+        select: {
+          name: true,
+          email: true,
+          report: { select: { id: true } },
+        },
+      },
+    },
+  });
+  const referee = applicant?.referees[0];
+  if (!applicant || !referee) {
+    return { error: "That referee is not on this application." };
+  }
+  if (referee.report) {
+    return { error: "This referee has already submitted a report." };
+  }
+
+  const origin = await requestOrigin();
+  if (!origin) {
+    return { error: "The reminder could not be sent." };
+  }
+
+  const refereeEmail = referee.email.trim().toLowerCase();
+  const refereeFormUrl = `${origin}/referee-form?reference=${encodeURIComponent(applicant.reference)}&email=${encodeURIComponent(refereeEmail)}`;
+
+  try {
+    await sendNotificationTemplate(
+      "referee-request",
+      refereeEmail,
+      {
+        applicant_name: applicant.fullName,
+        position: applicant.vacancy.title,
+        referee_name: referee.name,
+        reference: applicant.reference,
+        referee_form_url: refereeFormUrl,
+      },
+      `referee-reminder/${applicant.reference}/${refereeNumber}/${Date.now()}`,
+    );
+  } catch (error) {
+    return {
+      error: error instanceof Error ? error.message : "The reminder could not be sent.",
+    };
+  }
+
   return { error: null };
 }

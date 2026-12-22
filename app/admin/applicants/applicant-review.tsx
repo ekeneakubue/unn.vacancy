@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { Icon } from "../../_components/icons";
 import type { ApplicantDetail, ApplicantDocumentItem, ApplicantRefereeItem } from "@/lib/applicant-detail";
 import type { ApplicantListItem } from "@/lib/applicant-list";
-import { loadApplicantDetail } from "./actions";
+import { loadApplicantDetail, sendRefereeReminder } from "./actions";
 
 const actionButtonClass =
   "inline-flex h-9 items-center rounded-lg border border-unn-950/15 px-3 text-sm font-medium text-unn-950/75 transition-colors hover:bg-unn-950/5 hover:text-unn-950";
@@ -272,9 +272,34 @@ function DocumentList({ documents }: { documents: ApplicantDocumentItem[] }) {
   );
 }
 
-function RefereePanel({ referee }: { referee: ApplicantRefereeItem | undefined }) {
+function RefereePanel({
+  applicantId,
+  referee,
+}: {
+  applicantId: string;
+  referee: ApplicantRefereeItem | undefined;
+}) {
+  const [sending, setSending] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
   if (!referee) {
     return <p className="text-sm text-unn-950/55">This referee was not recorded on the application.</p>;
+  }
+
+  const refereeNumber = referee.number;
+
+  async function sendReminder() {
+    setSending(true);
+    setNotice(null);
+    setError(null);
+    const result = await sendRefereeReminder(applicantId, refereeNumber);
+    setSending(false);
+    if (result.error) {
+      setError(result.error);
+      return;
+    }
+    setNotice("A reminder has been sent to this referee.");
   }
 
   return (
@@ -295,9 +320,25 @@ function RefereePanel({ referee }: { referee: ApplicantRefereeItem | undefined }
           <Field label="General comment about the applicant" value={referee.report.generalComment} />
         </div>
       ) : (
-        <p className="rounded-lg border border-unn-950/10 bg-unn-950/[0.02] px-4 py-3 text-sm text-unn-950/60">
-          This referee has not submitted a report yet.
-        </p>
+        <div className="space-y-3">
+          <div className="flex flex-col gap-3 rounded-lg border border-unn-950/10 bg-unn-950/[0.02] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <p className="text-sm text-unn-950/60">This referee has not submitted a report yet.</p>
+            <button
+              type="button"
+              onClick={sendReminder}
+              disabled={sending}
+              className="inline-flex h-9 shrink-0 items-center justify-center rounded-lg bg-unn-600 px-3 text-sm font-semibold text-white transition-colors hover:bg-unn-500 disabled:cursor-wait disabled:opacity-70"
+            >
+              {sending ? "Sending…" : "Send reminder"}
+            </button>
+          </div>
+          {error && (
+            <p role="alert" className="text-sm text-red-700">
+              {error}
+            </p>
+          )}
+          {notice && <p className="text-sm text-unn-800">{notice}</p>}
+        </div>
       )}
     </div>
   );
@@ -472,7 +513,7 @@ function ApplicationDetails({ detail }: { detail: ApplicantDetail }) {
         description={`${detail.fullName} · ${detail.reference}`}
         onClose={() => setRefereeNumber(null)}
       >
-        <RefereePanel referee={referee} />
+        <RefereePanel key={refereeNumber ?? "none"} applicantId={detail.id} referee={referee} />
       </ReviewDialog>
     </div>
   );

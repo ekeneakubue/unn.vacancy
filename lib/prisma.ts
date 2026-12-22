@@ -3,6 +3,7 @@ import "server-only";
 import net from "node:net";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { PrismaClient } from "@/lib/generated/prisma/client";
+import { postgresConnectionString } from "@/lib/database-url";
 
 const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
 
@@ -27,7 +28,7 @@ function createPrismaClient() {
   }
 
   const adapter = new PrismaPg({
-    connectionString,
+    connectionString: postgresConnectionString(connectionString),
     connectionTimeoutMillis: 15_000,
     stream: ipv4Stream,
   });
